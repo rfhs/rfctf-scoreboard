@@ -1,0 +1,406 @@
+alembic_version
+  collation utf8mb4_general_ci
+  column version_num varchar(32) not null default None utf8mb4_general_ci
+  unique PRIMARY (version_num)
+
+awards
+  check json_valid(`requirements`)
+  collation utf8mb4_general_ci
+  column category varchar(80) null default NULL utf8mb4_general_ci
+  column date datetime(6) null default NULL
+  column description text null default NULL utf8mb4_general_ci
+  column icon text null default NULL utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column name varchar(80) null default NULL utf8mb4_general_ci
+  column requirements longtext null default NULL utf8mb4_bin
+  column team_id int(11) null default NULL
+  column type varchar(80) null default 'standard' utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  column value int(11) null default NULL
+  foreign key awards_ibfk_1 (team_id) -> teams (id) on delete cascade
+  foreign key awards_ibfk_2 (user_id) -> users (id) on delete cascade
+  index awards_ibfk_1 (team_id)
+  index awards_ibfk_2 (user_id)
+  unique PRIMARY (id)
+
+brackets
+  collation utf8mb4_general_ci
+  column description text null default NULL utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column name varchar(255) null default NULL utf8mb4_general_ci
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  unique PRIMARY (id)
+
+challenge_topics
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column id int(11) not null default None auto_increment
+  column topic_id int(11) null default NULL
+  foreign key challenge_topics_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  foreign key challenge_topics_ibfk_2 (topic_id) -> topics (id) on delete cascade
+  index challenge_id (challenge_id)
+  index topic_id (topic_id)
+  unique PRIMARY (id)
+
+challenges
+  check json_valid(`requirements`)
+  collation utf8mb4_general_ci
+  column attribution text null default NULL utf8mb4_general_ci
+  column category varchar(80) null default NULL utf8mb4_general_ci
+  column connection_info text null default NULL utf8mb4_general_ci
+  column decay int(11) null default NULL
+  column description text null default NULL utf8mb4_general_ci
+  column function varchar(32) null default NULL utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column initial int(11) null default NULL
+  column logic varchar(80) not null default None utf8mb4_general_ci
+  column max_attempts int(11) null default NULL
+  column minimum int(11) null default NULL
+  column name varchar(80) null default NULL utf8mb4_general_ci
+  column next_id int(11) null default NULL
+  column position int(11) not null default 0
+  column requirements longtext null default NULL utf8mb4_bin
+  column state varchar(80) not null default None utf8mb4_general_ci
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  column value int(11) null default NULL
+  foreign key challenges_ibfk_1 (next_id) -> challenges (id) on delete set null
+  index next_id (next_id)
+  unique PRIMARY (id)
+
+comments
+  collation utf8mb4_general_ci
+  column author_id int(11) null default NULL
+  column challenge_id int(11) null default NULL
+  column content text null default NULL utf8mb4_general_ci
+  column date datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column page_id int(11) null default NULL
+  column team_id int(11) null default NULL
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  foreign key comments_ibfk_1 (author_id) -> users (id) on delete cascade
+  foreign key comments_ibfk_2 (challenge_id) -> challenges (id) on delete cascade
+  foreign key comments_ibfk_3 (page_id) -> pages (id) on delete cascade
+  foreign key comments_ibfk_4 (team_id) -> teams (id) on delete cascade
+  foreign key comments_ibfk_5 (user_id) -> users (id) on delete cascade
+  index author_id (author_id)
+  index challenge_id (challenge_id)
+  index page_id (page_id)
+  index team_id (team_id)
+  index user_id (user_id)
+  unique PRIMARY (id)
+
+config
+  collation utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column key text null default NULL utf8mb4_general_ci
+  column value text null default NULL utf8mb4_general_ci
+  unique PRIMARY (id)
+
+dynamic_challenge
+  collation utf8mb4_general_ci
+  column dynamic_decay int(11) null default NULL
+  column dynamic_function varchar(32) null default NULL utf8mb4_general_ci
+  column dynamic_initial int(11) null default NULL
+  column dynamic_minimum int(11) null default NULL
+  column id int(11) not null default None
+  foreign key dynamic_challenge_ibfk_1 (id) -> challenges (id) on delete cascade
+  unique PRIMARY (id)
+
+field_entries
+  check json_valid(`value`)
+  collation utf8mb4_general_ci
+  column field_id int(11) null default NULL
+  column id int(11) not null default None auto_increment
+  column team_id int(11) null default NULL
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  column value longtext null default NULL utf8mb4_bin
+  foreign key field_entries_ibfk_1 (field_id) -> fields (id) on delete cascade
+  foreign key field_entries_ibfk_2 (team_id) -> teams (id) on delete cascade
+  foreign key field_entries_ibfk_3 (user_id) -> users (id) on delete cascade
+  index field_id (field_id)
+  index team_id (team_id)
+  index user_id (user_id)
+  unique PRIMARY (id)
+
+fields
+  collation utf8mb4_general_ci
+  column description text null default NULL utf8mb4_general_ci
+  column editable tinyint(1) null default NULL
+  column field_type varchar(80) null default NULL utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column name text null default NULL utf8mb4_general_ci
+  column public tinyint(1) null default NULL
+  column required tinyint(1) null default NULL
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  unique PRIMARY (id)
+
+files
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column id int(11) not null default None auto_increment
+  column location text null default NULL utf8mb4_general_ci
+  column page_id int(11) null default NULL
+  column sha1sum varchar(40) null default NULL utf8mb4_general_ci
+  column solution_id int(11) null default NULL
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  foreign key files_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  foreign key files_ibfk_2 (page_id) -> pages (id) on delete restrict
+  foreign key files_ibfk_3 (solution_id) -> solutions (id) on delete restrict
+  index files_ibfk_1 (challenge_id)
+  index page_id (page_id)
+  index solution_id (solution_id)
+  unique PRIMARY (id)
+
+first_blood_award
+  collation utf8mb4_general_ci
+  column id int(11) not null default None
+  column solve_id int(11) null default NULL
+  column solve_num int(11) not null default None
+  foreign key first_blood_award_ibfk_1 (id) -> awards (id) on delete cascade
+  foreign key first_blood_award_ibfk_2 (solve_id) -> solves (id) on delete restrict
+  index solve_id (solve_id)
+  unique PRIMARY (id)
+
+first_blood_challenge
+  check json_valid(`first_blood_bonus`)
+  collation utf8mb4_general_ci
+  column first_blood_bonus longtext null default NULL utf8mb4_bin
+  column id int(11) not null default None
+  foreign key first_blood_challenge_ibfk_1 (id) -> challenges (id) on delete cascade
+  unique PRIMARY (id)
+
+flags
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column content text null default NULL utf8mb4_general_ci
+  column data text null default NULL utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  foreign key flags_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  index flags_ibfk_1 (challenge_id)
+  unique PRIMARY (id)
+
+hints
+  check json_valid(`requirements`)
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column content text null default NULL utf8mb4_general_ci
+  column cost int(11) null default NULL
+  column id int(11) not null default None auto_increment
+  column requirements longtext null default NULL utf8mb4_bin
+  column title varchar(80) null default NULL utf8mb4_general_ci
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  foreign key hints_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  index hints_ibfk_1 (challenge_id)
+  unique PRIMARY (id)
+
+notifications
+  collation utf8mb4_general_ci
+  column content text null default NULL utf8mb4_general_ci
+  column date datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column team_id int(11) null default NULL
+  column title text null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  foreign key notifications_ibfk_1 (team_id) -> teams (id) on delete restrict
+  foreign key notifications_ibfk_2 (user_id) -> users (id) on delete restrict
+  index team_id (team_id)
+  index user_id (user_id)
+  unique PRIMARY (id)
+
+pages
+  collation utf8mb4_general_ci
+  column auth_required tinyint(1) null default NULL
+  column content text null default NULL utf8mb4_general_ci
+  column draft tinyint(1) null default NULL
+  column format varchar(80) null default NULL utf8mb4_general_ci
+  column hidden tinyint(1) null default NULL
+  column id int(11) not null default None auto_increment
+  column link_target varchar(80) null default NULL utf8mb4_general_ci
+  column route varchar(128) null default NULL utf8mb4_general_ci
+  column title varchar(80) null default NULL utf8mb4_general_ci
+  unique PRIMARY (id)
+  unique route (route)
+
+ratings
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column date datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column review varchar(2000) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  column value int(11) null default NULL
+  foreign key ratings_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  foreign key ratings_ibfk_2 (user_id) -> users (id) on delete cascade
+  index challenge_id (challenge_id)
+  unique PRIMARY (id)
+  unique user_id (user_id,challenge_id)
+
+rfctf_vms
+  collation utf8mb4_general_ci
+  column fqdn varchar(255) null default NULL utf8mb4_general_ci
+  column hostname varchar(64) not null default None utf8mb4_general_ci
+  column private_key text not null default None utf8mb4_general_ci
+  column public_key text not null default None utf8mb4_general_ci
+  column requested_at datetime(6) not null default None
+  column state varchar(16) not null default None utf8mb4_general_ci
+  column transaction_id varchar(36) not null default None utf8mb4_general_ci
+  column user_id int(11) not null default None
+  unique PRIMARY (user_id)
+  unique transaction_id (transaction_id)
+
+solutions
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column content text null default NULL utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column state varchar(80) not null default None utf8mb4_general_ci
+  foreign key solutions_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  unique PRIMARY (id)
+  unique challenge_id (challenge_id)
+
+solves
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column id int(11) not null default None
+  column team_id int(11) null default NULL
+  column user_id int(11) null default NULL
+  foreign key solves_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  foreign key solves_ibfk_2 (id) -> submissions (id) on delete cascade
+  foreign key solves_ibfk_3 (team_id) -> teams (id) on delete cascade
+  foreign key solves_ibfk_4 (user_id) -> users (id) on delete cascade
+  index team_id (team_id)
+  index user_id (user_id)
+  unique PRIMARY (id)
+  unique challenge_id (challenge_id,team_id)
+  unique challenge_id_2 (challenge_id,user_id)
+
+submissions
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column date datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column ip varchar(46) null default NULL utf8mb4_general_ci
+  column provided text null default NULL utf8mb4_general_ci
+  column team_id int(11) null default NULL
+  column type varchar(32) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  foreign key submissions_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  foreign key submissions_ibfk_2 (team_id) -> teams (id) on delete cascade
+  foreign key submissions_ibfk_3 (user_id) -> users (id) on delete cascade
+  index challenge_id (challenge_id)
+  index team_id (team_id)
+  index user_id (user_id)
+  unique PRIMARY (id)
+
+tags
+  collation utf8mb4_general_ci
+  column challenge_id int(11) null default NULL
+  column id int(11) not null default None auto_increment
+  column value varchar(80) null default NULL utf8mb4_general_ci
+  foreign key tags_ibfk_1 (challenge_id) -> challenges (id) on delete cascade
+  index tags_ibfk_1 (challenge_id)
+  unique PRIMARY (id)
+
+teams
+  collation utf8mb4_general_ci
+  column affiliation varchar(128) null default NULL utf8mb4_general_ci
+  column banned tinyint(1) null default NULL
+  column bracket_id int(11) null default NULL
+  column captain_id int(11) null default NULL
+  column country varchar(32) null default NULL utf8mb4_general_ci
+  column created datetime(6) null default NULL
+  column email varchar(128) null default NULL utf8mb4_general_ci
+  column hidden tinyint(1) null default NULL
+  column id int(11) not null default None auto_increment
+  column name varchar(128) null default NULL utf8mb4_general_ci
+  column oauth_id int(11) null default NULL
+  column password varchar(128) null default NULL utf8mb4_general_ci
+  column secret varchar(128) null default NULL utf8mb4_general_ci
+  column website varchar(128) null default NULL utf8mb4_general_ci
+  foreign key team_captain_id (captain_id) -> users (id) on delete set null
+  foreign key teams_ibfk_1 (bracket_id) -> brackets (id) on delete set null
+  index bracket_id (bracket_id)
+  index team_captain_id (captain_id)
+  unique PRIMARY (id)
+  unique email (email)
+  unique id (id,oauth_id)
+  unique oauth_id (oauth_id)
+
+tokens
+  collation utf8mb4_general_ci
+  column created datetime(6) null default NULL
+  column description text null default NULL utf8mb4_general_ci
+  column expiration datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column type varchar(32) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  column value varchar(128) null default NULL utf8mb4_general_ci
+  foreign key tokens_ibfk_1 (user_id) -> users (id) on delete cascade
+  index user_id (user_id)
+  unique PRIMARY (id)
+  unique value (value)
+
+topics
+  collation utf8mb4_general_ci
+  column id int(11) not null default None auto_increment
+  column value varchar(255) null default NULL utf8mb4_general_ci
+  unique PRIMARY (id)
+  unique value (value)
+
+tracking
+  collation utf8mb4_general_ci
+  column date datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column ip varchar(46) null default NULL utf8mb4_general_ci
+  column target int(11) null default NULL
+  column type varchar(32) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  foreign key tracking_ibfk_1 (user_id) -> users (id) on delete cascade
+  index tracking_ibfk_1 (user_id)
+  unique PRIMARY (id)
+
+unlocks
+  collation utf8mb4_general_ci
+  column date datetime(6) null default NULL
+  column id int(11) not null default None auto_increment
+  column target int(11) null default NULL
+  column team_id int(11) null default NULL
+  column type varchar(32) null default NULL utf8mb4_general_ci
+  column user_id int(11) null default NULL
+  foreign key unlocks_ibfk_1 (team_id) -> teams (id) on delete cascade
+  foreign key unlocks_ibfk_2 (user_id) -> users (id) on delete cascade
+  index unlocks_ibfk_1 (team_id)
+  index unlocks_ibfk_2 (user_id)
+  unique PRIMARY (id)
+
+users
+  collation utf8mb4_general_ci
+  column affiliation varchar(128) null default NULL utf8mb4_general_ci
+  column banned tinyint(1) null default NULL
+  column bracket_id int(11) null default NULL
+  column change_password tinyint(1) null default NULL
+  column country varchar(32) null default NULL utf8mb4_general_ci
+  column created datetime(6) null default NULL
+  column email varchar(128) null default NULL utf8mb4_general_ci
+  column hidden tinyint(1) null default NULL
+  column id int(11) not null default None auto_increment
+  column language varchar(32) null default NULL utf8mb4_general_ci
+  column name varchar(128) null default NULL utf8mb4_general_ci
+  column oauth_id int(11) null default NULL
+  column password varchar(128) null default NULL utf8mb4_general_ci
+  column secret varchar(128) null default NULL utf8mb4_general_ci
+  column team_id int(11) null default NULL
+  column type varchar(80) null default NULL utf8mb4_general_ci
+  column verified tinyint(1) null default NULL
+  column website varchar(128) null default NULL utf8mb4_general_ci
+  foreign key users_ibfk_1 (team_id) -> teams (id) on delete restrict
+  foreign key users_ibfk_2 (bracket_id) -> brackets (id) on delete set null
+  index bracket_id (bracket_id)
+  index team_id (team_id)
+  unique PRIMARY (id)
+  unique email (email)
+  unique id (id,oauth_id)
+  unique oauth_id (oauth_id)

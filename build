@@ -1,0 +1,59 @@
+#!/bin/bash
+# Builds the scoreboard image on top of an upstream CTFd release.
+#
+#   ./build            the versions pinned in versions.env
+#   ./build --latest   the newest CTFd release instead of the pinned one
+#
+# Environment:
+#   IMAGE               name to tag (default: rfctf-scoreboard:latest)
+#   IMAGE_VERSION       default: the CTFd version and a hash of the build's inputs
+#   CTFD_VERSION        overrides versions.env
+#   FIRST_BLOOD_SOURCE  a local checkout to use instead of the pinned commit
+#   DISCORD_SOURCE      likewise
+# Further arguments go to docker buildx build.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+requested_ctfd="${CTFD_VERSION:-}"
+. ./versions.env
+CTFD_VERSION="${requested_ctfd:-${CTFD_VERSION}}"
+
+if [ "${1:-}" = --latest ]; then
+  shift
+  CTFD_VERSION="$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer ${GITHUB_TOKEN}"} \
+    https://api.github.com/repos/CTFd/CTFd/releases/latest \
+    | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p')"
+  [ -n "${CTFD_VERSION}" ] || { echo "can't find the newest CTFd release" >&2; exit 1; }
+fi
+
+contexts=()
+sources=()
+# use_checkout <build stage> <directory>: only what git would track
+use_checkout() {
+  local copy=".build/$1"
+  rm -rf "${copy}"
+  mkdir -p "${copy}"
+  git -C "$2" ls-files -z --cached --others --exclude-standard \
+    | tar -C "$2" --null --files-from=- -cf - | tar -C "${copy}" -xf -
+  contexts+=(--build-context "$1=${copy}")
+  sources+=("${copy}")
+}
+[ -z "${FIRST_BLOOD_SOURCE:-}" ] || use_checkout first-blood "${FIRST_BLOOD_SOURCE}"
+[ -z "${DISCORD_SOURCE:-}" ] || use_checkout discord "${DISCORD_SOURCE}"
+
+if [ -z "${IMAGE_VERSION:-}" ]; then
+  inputs="$(find Dockerfile versions.env rootfs plugins themes patches ${sources[@]+"${sources[@]}"} \
+    -type f ! -name '*.pyc' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
+  IMAGE_VERSION="${CTFD_VERSION}-${inputs}"
+fi
+
+IMAGE="${IMAGE:-rfctf-scoreboard:latest}"
+docker buildx build --load --tag "${IMAGE}" ${contexts[@]+"${contexts[@]}"} \
+  --build-arg CTFD_VERSION="${CTFD_VERSION}" \
+  --build-arg IMAGE_VERSION="${IMAGE_VERSION}" \
+  --build-arg FIRST_BLOOD_REPO="${FIRST_BLOOD_REPO}" \
+  --build-arg FIRST_BLOOD_COMMIT="${FIRST_BLOOD_COMMIT}" \
+  --build-arg DISCORD_REPO="${DISCORD_REPO}" \
+  --build-arg DISCORD_COMMIT="${DISCORD_COMMIT}" \
+  "$@" .
+echo "built ${IMAGE} (${IMAGE_VERSION})"

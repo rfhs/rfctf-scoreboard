@@ -1,0 +1,13 @@
+/scoreboard.env
+/data/
+/.build/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.zip
+!tests/db/exports/*.zip
+*.sql
+*.sql.gz
+/tests/.venv/
+__pycache__/

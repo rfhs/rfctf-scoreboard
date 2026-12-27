@@ -1,0 +1,13 @@
+#!/bin/bash
+# scoreboard-reset --yes: prepares for the next event. Deletes solves,
+# submissions, awards and hint unlocks and hides every challenge; keeps
+# challenges, users, teams and settings. Makes a backup first.
+set -euo pipefail
+. /usr/local/lib/scoreboard/common.sh
+
+[ "${1:-}" = --yes ] || { sed -n '2,4s/^# //p' "$0" >&2; exit 2; }
+require_running
+load_secrets
+log "backing up the current data to $(scoreboard-backup before-reset)"
+as_ctfd python /usr/local/lib/scoreboard/reset_game.py
+log "reset finished"

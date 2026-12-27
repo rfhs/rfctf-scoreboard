@@ -1,0 +1,21 @@
+#!/bin/bash
+# scoreboard-restore <backup.sql.gz>: replaces the database with a backup from
+# /data/backups. It happens at the next start; a running container restarts.
+set -euo pipefail
+. /usr/local/lib/scoreboard/common.sh
+
+if [ $# -ne 1 ]; then
+  echo "usage: scoreboard-restore <backup.sql.gz>; available backups:" >&2
+  find "${BACKUPS}" -name '*.sql.gz' -printf '  %f\n' | sort >&2
+  exit 2
+fi
+name="$(basename "$1")"
+[ -f "${BACKUPS}/${name}" ] || die "no backup ${name} in ${BACKUPS}"
+[ -n "$(backup_version "${BACKUPS}/${name}")" ] || die "${name} wasn't made by scoreboard-backup"
+printf '%s\n' "${name}" > "${RESTORE_FILE}"
+if services pid > /dev/null 2>&1; then
+  log "stopping; the restore runs when the container starts again"
+  services shutdown > /dev/null
+else
+  log "the restore runs when the scoreboard starts"
+fi

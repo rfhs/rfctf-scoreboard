@@ -1,0 +1,16 @@
+# Where a database that came through one of the tests' paths may differ from a
+# fresh install. One per line, as the failing test prints them, below a comment
+# that says why it is harmless:
+#
+#   <path> | <table> | <+ or -> <what schema.txt says>
+
+# CTFd's importer adds these columns itself, from the values in the export, so
+# they are wider than its migration makes them. They hold the same values.
+3.8.4 import | dynamic_challenge | - column dynamic_decay int(11) null default NULL
+3.8.4 import | dynamic_challenge | + column dynamic_decay bigint(20) null default NULL
+3.8.4 import | dynamic_challenge | - column dynamic_function varchar(32) null default NULL utf8mb4_general_ci
+3.8.4 import | dynamic_challenge | + column dynamic_function text null default NULL utf8mb4_general_ci
+3.8.4 import | dynamic_challenge | - column dynamic_initial int(11) null default NULL
+3.8.4 import | dynamic_challenge | + column dynamic_initial bigint(20) null default NULL
+3.8.4 import | dynamic_challenge | - column dynamic_minimum int(11) null default NULL
+3.8.4 import | dynamic_challenge | + column dynamic_minimum bigint(20) null default NULL

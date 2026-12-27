@@ -1,0 +1,98 @@
+#!/bin/bash
+# Starts the scoreboard, or replaces the running one with a newer image.
+#
+#   run-scoreboard                    start, or upgrade to SCOREBOARD_IMAGE
+#   run-scoreboard --pull             the same, after pulling the image
+#   run-scoreboard --rehearse [image] try an upgrade on a copy of the data
+#   run-scoreboard --restore <backup> go back to a backup from <data>/backups
+#
+# Environment:
+#   SCOREBOARD_IMAGE  default: ghcr.io/rfhs/rfctf-scoreboard:latest
+#   SCOREBOARD_DATA   where everything is kept (default: /srv/rfctf-scoreboard)
+#   SCOREBOARD_ENV    default: scoreboard.env next to this script
+#   SCOREBOARD_PORT   default: 127.0.0.1:8000
+#   SCOREBOARD_NAME   the container's name (default: scoreboard)
+set -euo pipefail
+
+IMAGE="${SCOREBOARD_IMAGE:-ghcr.io/rfhs/rfctf-scoreboard:latest}"
+DATA="${SCOREBOARD_DATA:-/srv/rfctf-scoreboard}"
+ENV_FILE="${SCOREBOARD_ENV:-$(dirname "$(readlink -f "$0")")/scoreboard.env}"
+PORT="${SCOREBOARD_PORT:-127.0.0.1:8000}"
+NAME="${SCOREBOARD_NAME:-scoreboard}"
+
+die() { echo "$*" >&2; exit 1; }
+
+# wait_healthy <container>
+wait_healthy() {
+  local state _
+  for _ in $(seq 600); do
+    state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}} {{.RestartCount}}' "$1")"
+    case "${state}" in
+      "running healthy "*) return ;;
+      running\ *\ 0) sleep 1 ;;
+      *) docker logs --tail 40 "$1" >&2; return 1 ;;
+    esac
+  done
+  return 1
+}
+
+remove_container() {
+  if docker container inspect "${NAME}" > /dev/null 2>&1; then
+    # MariaDB needs time to write everything out; Docker's own limit is 10s
+    docker stop --time 120 "${NAME}" > /dev/null
+    docker rm "${NAME}" > /dev/null
+  fi
+}
+
+start() {
+  [ -f "${ENV_FILE}" ] || die "no ${ENV_FILE}; copy scoreboard.env.example and fill it in"
+  mkdir -p "${DATA}"
+  remove_container
+  docker run --detach --name "${NAME}" --restart unless-stopped --stop-timeout 120 \
+    --env-file "${ENV_FILE}" --volume "$(readlink -f "${DATA}"):/data" \
+    --publish "${PORT}:8000" "${IMAGE}" > /dev/null
+  wait_healthy "${NAME}" || die "the scoreboard didn't come up; see docker logs ${NAME}"
+  echo "scoreboard is up on ${PORT}"
+}
+
+rehearse() {
+  local image="${1:-${IMAGE}}" copy="${NAME}-rehearsal"
+  [ -f "${DATA}/version" ] || docker run --rm --volume "$(readlink -f "${DATA}"):/data" \
+    --entrypoint test "${image}" -f /data/version || die "no scoreboard data in ${DATA}"
+  docker volume create "${copy}" > /dev/null
+  # shellcheck disable=SC2064
+  trap "docker rm --force --volumes ${copy} > /dev/null 2>&1 || true; docker volume rm ${copy} > /dev/null" EXIT
+  if docker container inspect "${NAME}" > /dev/null 2>&1; then
+    # A backup of the running database, because copying its files isn't safe
+    local backup
+    backup="$(docker exec "${NAME}" scoreboard-backup rehearsal)"
+    docker run --rm --volume "$(readlink -f "${DATA}"):/live:ro" --volume "${copy}:/data" \
+      --entrypoint bash "${image}" -c \
+      "install -d -m 700 /data/backups && cp /live/backups/${backup%.sql.gz}.* /data/backups/ && echo ${backup} > /data/restore-request"
+    docker exec "${NAME}" bash -c "rm /data/backups/${backup%.sql.gz}.*"
+  else
+    docker run --rm --volume "$(readlink -f "${DATA}"):/live:ro" --volume "${copy}:/data" \
+      --entrypoint cp "${image}" -a /live/. /data/
+  fi
+  # No settings file and no network: a rehearsal must not touch AWS or Discord
+  docker run --detach --name "${copy}" --network none --volume "${copy}:/data" "${image}" > /dev/null
+  if wait_healthy "${copy}"; then
+    docker logs "${copy}" 2>&1 | grep -F '[scoreboard]' || true
+    echo "the upgrade to ${image} works on this data"
+  else
+    die "the upgrade to ${image} FAILED on a copy of this data; the live scoreboard is unchanged"
+  fi
+}
+
+case "${1:-}" in
+  '') start ;;
+  --pull) docker pull "${IMAGE}"; start ;;
+  --rehearse) rehearse "${2:-}" ;;
+  --restore)
+    [ -n "${2:-}" ] || die "usage: run-scoreboard --restore <backup.sql.gz>"
+    remove_container
+    docker run --rm --volume "$(readlink -f "${DATA}"):/data" --entrypoint scoreboard-restore "${IMAGE}" "$2"
+    start
+    ;;
+  *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

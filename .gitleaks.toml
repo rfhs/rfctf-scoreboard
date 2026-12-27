@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Made-up values the tests need, and local files git ignores"
+paths = [
+  '''tests/\.venv/''',
+  '''(^|/)\.build/''',
+  '''tests/db/exports/.*\.zip$''',
+  '''(^|/)scoreboard\.env$''',
+]

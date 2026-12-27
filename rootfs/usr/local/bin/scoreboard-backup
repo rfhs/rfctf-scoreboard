@@ -1,0 +1,10 @@
+#!/bin/bash
+# scoreboard-backup: saves the database and uploaded files to /data/backups
+set -euo pipefail
+. /usr/local/lib/scoreboard/common.sh
+
+require_running
+name="$(date -u +%Y%m%dT%H%M%SZ)-$(version_field "${VERSION_FILE}" IMAGE_VERSION)${1:+-$1}"
+write_backup "${BACKUPS}/${name}.sql.gz" "${VERSION_FILE}" || die "the backup failed"
+(umask 077; tar -czf "${BACKUPS}/${name}.uploads.tar.gz" -C "${DATA}/uploads" .)
+echo "${name}.sql.gz"

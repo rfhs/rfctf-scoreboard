@@ -1,0 +1,8 @@
+#!/bin/bash
+# Imports a real export into a throwaway scoreboard and checks the result:
+#   tests/import-real-backup <export.zip or unpacked export directory>...
+# The files hold players' data: keep them out of this repository. Nothing
+# from them is printed except table names, column names and row IDs.
+set -euo pipefail
+python="$("$(dirname "$0")/venv")"
+exec "${python}" -B "$(dirname "$0")/db/import_real_backup.py" "$@"

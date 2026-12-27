@@ -1,0 +1,37 @@
+#!/bin/bash
+# Makes exports/ctfd-<version>.zip, an export as a stock CTFd of that version
+# with the 2024 first blood plugin writes it, like the scoreboard before this
+# repository. Only needed again when seed.py changes: make-export 3.7.2
+set -euo pipefail
+version="$1"
+cd "$(dirname "$0")"
+name="make-export-${version}"
+plugin="$(mktemp -d)"
+trap 'docker rm --force --volumes "${name}" "${name}-db" > /dev/null 2>&1; docker network rm "${name}" > /dev/null 2>&1; rm -rf "${plugin}"' EXIT
+
+git -C "${plugin}" init -q
+git -C "${plugin}" fetch -q --depth 1 https://github.com/rfhs/CTFd_first_blood.git e73e6a027805b148021233459ee2921650d9fc75
+git -C "${plugin}" checkout -q FETCH_HEAD
+# This version can't start on a scoreboard that hasn't been set up yet
+sed -i 's/if isinstance(instance, Model)/if Model and isinstance(instance, Model)/' "${plugin}/__init__.py"
+chmod 755 "${plugin}"
+
+docker network create "${name}" > /dev/null
+docker run --detach --name "${name}-db" --network "${name}" --tmpfs /var/lib/mysql \
+  --env MARIADB_ROOT_PASSWORD=ctfd --env MARIADB_USER=ctfd --env MARIADB_PASSWORD=ctfd --env MARIADB_DATABASE=ctfd \
+  mariadb:10.11 --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci > /dev/null
+docker run --detach --name "${name}" --network "${name}" \
+  --env DATABASE_URL="mysql+pymysql://ctfd:ctfd@${name}-db/ctfd" --env SEED_THEME=core \
+  --volume "${PWD}:/tests:ro" --volume "${plugin}:/opt/CTFd/CTFd/plugins/CTFd_first_blood:ro" \
+  "ctfd/ctfd:${version}" > /dev/null
+until docker exec "${name}" python -c 'import urllib.request as u; u.urlopen("http://127.0.0.1:8000/healthcheck")' 2> /dev/null; do
+  docker inspect --format '{{.State.Running}}' "${name}" | grep -q true || { docker logs "${name}"; exit 1; }
+  sleep 1
+done
+docker exec "${name}" python /tests/seed.py > /dev/null
+docker exec "${name}" flask export_ctf /tmp/export.zip 2> /dev/null || docker exec "${name}" python export.py /tmp/export.zip
+mkdir -p exports
+docker cp "${name}:/tmp/export.zip" "exports/ctfd-${version}.zip"
+docker exec "${name}" python -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:8000/api/v1/scoreboard").read().decode())' \
+  | python3 -c 'import json,sys; json.dump([[t["name"], t["score"]] for t in json.load(sys.stdin)["data"]], sys.stdout, ensure_ascii=False); print()' > "exports/ctfd-${version}.standings.json"
+cat "exports/ctfd-${version}.standings.json"

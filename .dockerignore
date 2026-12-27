@@ -1,0 +1,7 @@
+*
+!rootfs
+!plugins
+!themes
+!patches
+**/__pycache__
+**/*.pyc

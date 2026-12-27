@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Stops the container when supervisord gives up on a service, so that
+Docker's restart policy starts it again."""
+import os
+import signal
+import sys
+
+while True:
+    print("READY", flush=True)
+    header = dict(field.split(":") for field in sys.stdin.readline().split())
+    payload = sys.stdin.read(int(header["len"]))
+    print(f"service failed for good, stopping: {payload}", file=sys.stderr, flush=True)
+    os.kill(os.getppid(), signal.SIGTERM)
+    print("RESULT 2\nOK", end="", flush=True)

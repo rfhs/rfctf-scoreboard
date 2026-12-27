@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+# CTFd has to finish starting first: two processes setting up at once can collide
+until scoreboard-healthcheck 2> /dev/null; do sleep 1; done
+exec flask rfctf-vms poll

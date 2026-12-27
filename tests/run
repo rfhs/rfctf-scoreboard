@@ -1,0 +1,76 @@
+#!/bin/bash
+# Runs the test suites against an image, the same way CI does.
+#
+#   tests/run                 lint, then every suite at the same time
+#   tests/run <suite>...      only these: lint plugins bugs db browser script
+#   SUITE_ARGS="-k reaped"    extra pytest arguments
+#
+# Environment:
+#   IMAGE             the image under test (default: rfctf-scoreboard:latest)
+#   OLD_IMAGES        images with an older CTFd to upgrade from. The default,
+#                     rfctf-scoreboard:from-3.8.4, is built if it is missing
+#   PUBLISHED_IMAGES  releases of this image to upgrade from as well
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit
+export IMAGE="${IMAGE:-rfctf-scoreboard:latest}"
+export TEST_IMAGE="${TEST_IMAGE:-rfctf-scoreboard:test}"
+export OLD_IMAGES="${OLD_IMAGES:-rfctf-scoreboard:from-3.8.4}"
+read -ra extra <<< "${SUITE_ARGS:-}"
+
+lint() {
+  local failed=0 scripts
+  mapfile -t scripts < <(grep -rlE --exclude-dir=.git --exclude-dir=.venv --exclude-dir=.build '^#!/bin/bash|^# shellcheck shell=bash' .)
+  shellcheck -x --source-path=SCRIPTDIR --exclude=SC1091,SC2034 "${scripts[@]}" || failed=1
+  docker run --rm --interactive hadolint/hadolint:v2.17.0 hadolint - < Dockerfile || failed=1
+  docker run --rm --volume "${PWD}:/repo:ro" --workdir /repo rhysd/actionlint:1.7.12 -color || failed=1
+  docker run --rm --volume "${PWD}:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 dir /repo --config /repo/.gitleaks.toml --no-banner --redact || failed=1
+  return "${failed}"
+}
+plugins() {
+  docker run --rm --init --tmpfs /data --volume "${PWD}/tests:/tests:ro" \
+    --entrypoint /tests/plugins/run "${TEST_IMAGE}" "${extra[@]}"
+}
+bugs() { tests/plugins/plant-bugs "${TEST_IMAGE}"; }
+host_suite() { "${python}" -B -m pytest -q -c tests/pytest.ini "$@" "${extra[@]}"; }
+db() { host_suite -n "${DB_WORKERS:-10}" tests/db; }
+browser() { host_suite -n 2 tests/browser; }
+script() { host_suite -n 3 tests/test_run_scoreboard.py; }
+
+suites=("$@")
+[ $# -gt 0 ] || suites=(lint plugins bugs db browser script)
+for suite in "${suites[@]}"; do
+  case "${suite}" in
+    lint | plugins | bugs | db | browser | script) ;;
+    *) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  esac
+done
+
+if [ "${suites[*]}" != lint ]; then
+  python="$(tests/venv)" || exit 1
+  ctfd="$(docker run --rm --entrypoint sed "${IMAGE}" -n 's/^CTFD_VERSION=//p' /etc/scoreboard/version)" || exit 1
+  docker build --quiet --build-arg IMAGE="${IMAGE}" --build-arg CTFD_VERSION="${ctfd}" --tag "${TEST_IMAGE}" --file tests/Dockerfile tests > /dev/null || exit 1
+  for image in ${OLD_IMAGES}; do
+    docker image inspect "${image}" > /dev/null 2>&1 && continue
+    [[ "${image}" == rfctf-scoreboard:from-* ]] || { echo "no image ${image}" >&2; exit 1; }
+    IMAGE="${image}" CTFD_VERSION="${image#*:from-}" IMAGE_VERSION='' ./build || exit 1
+  done
+fi
+
+logs="$(mktemp -d)"
+trap 'rm -rf "${logs}"' EXIT
+declare -A pids
+for suite in "${suites[@]}"; do
+  "${suite}" > "${logs}/${suite}" 2>&1 &
+  pids[${suite}]=$!
+done
+failed=()
+for suite in "${suites[@]}"; do
+  if wait "${pids[${suite}]}"; then
+    echo "PASS ${suite}: $(tail -n 1 "${logs}/${suite}")"
+  else
+    failed+=("${suite}")
+    echo "FAIL ${suite}"
+    cat "${logs}/${suite}"
+  fi
+done
+[ ${#failed[@]} -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }

@@ -1,0 +1,25 @@
+#!/bin/bash
+# Runs inside the test image: starts its MariaDB and Redis and a fake AWS,
+# then this suite and the first blood plugin's own tests. Arguments go to pytest.
+set -euo pipefail
+. /usr/local/lib/scoreboard/common.sh
+
+install -d -m 755 -o mysql "${RUN}"
+install -d -m 700 -o mysql "${DATA}/mysql"
+install -d -m 700 -o redis "${DATA}/redis"
+mariadb-install-db --user=mysql --datadir="${DATA}/mysql" \
+  --auth-root-authentication-method=socket --skip-test-db > /dev/null
+# Nothing here outlives the container, so don't wait for the disk
+mariadbd --defaults-file="${MYCNF}" --innodb-flush-log-at-trx-commit=0 --skip-innodb-doublewrite &
+setpriv --reuid=1003 --regid=1003 --clear-groups redis-server /etc/scoreboard/redis.conf --databases 64 > /dev/null &
+/opt/moto/bin/moto_server -H 127.0.0.1 -p 5000 > /tmp/moto.log 2>&1 &
+until db -e "GRANT ALL PRIVILEGES ON *.* TO 'ctfd'@'127.0.0.1' IDENTIFIED BY 'ctfd'" 2> /dev/null; do sleep 0.2; done
+until (exec 3<> /dev/tcp/127.0.0.1/5000) 2> /dev/null; do sleep 0.2; done
+
+cp -r /tests/plugins /opt/CTFd/tests/scoreboard
+cp -r /opt/CTFd/CTFd/plugins/CTFd_first_blood/tests /opt/CTFd/tests/first_blood
+chown -R ctfd: /opt/CTFd/tests
+unset DATABASE_URL
+TESTING_DATABASE_URL=mysql+pymysql://ctfd:ctfd@127.0.0.1/ctfd \
+  as_ctfd python -m pytest -q -p no:cacheprovider -W ignore -n "${WORKERS:-10}" \
+  tests/scoreboard tests/first_blood "$@"

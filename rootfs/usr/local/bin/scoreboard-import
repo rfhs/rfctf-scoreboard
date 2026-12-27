@@ -1,0 +1,38 @@
+#!/bin/bash
+# scoreboard-import [--force] <export.zip>: replaces everything with a CTFd
+# export. The file is a path inside the container, e.g. /data/export.zip.
+set -euo pipefail
+. /usr/local/lib/scoreboard/common.sh
+
+force=
+if [ "${1:-}" = --force ]; then force=1; shift; fi
+[ $# -eq 1 ] || { echo "usage: scoreboard-import [--force] <export.zip>" >&2; exit 2; }
+[ -r "$1" ] || die "can't read $1"
+require_running
+load_secrets
+
+running="$(db -sN ctfd -e 'SELECT COUNT(*) FROM rfctf_vms')"
+if [ "${running}" -gt 0 ] && [ -z "${force}" ]; then
+  die "${running} VMs are running and the import would forget about them. Destroy them first, or use --force."
+fi
+
+backup="$(scoreboard-backup before-import)"
+log "backed up the current data to ${backup}"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+install -m 600 -o ctfd "$1" "${work}/import.zip"
+chown ctfd: "${work}"
+
+services stop ctfd vm-poller > /dev/null
+if as_ctfd python /usr/local/lib/scoreboard/import_export.py "${work}/import.zip"; then
+  status=0
+else
+  status=1
+  log "putting the data from before back"
+  load_backup "${BACKUPS}/$(basename "${backup}")" || die "that failed too; use scoreboard-restore $(basename "${backup}")"
+  redis-cli --scan --pattern 'flask_cache_*' | xargs -r -d '\n' redis-cli del > /dev/null
+fi
+services start ctfd vm-poller > /dev/null
+wait_healthy
+[ "${status}" -eq 0 ] || die "the import failed; the data from before it is back"
+log "import finished"

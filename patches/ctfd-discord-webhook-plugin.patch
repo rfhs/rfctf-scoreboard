@@ -1,0 +1,63 @@
+Deliver messages in the background, and look up teams mode when it is needed:
+at startup the game may not be set up yet.
+
+--- a/webhook.py
++++ b/webhook.py
+@@ -8,7 +8,9 @@
+ from functools import wraps
+ from .config import config
+ 
++import logging
+ import re
++import threading
+ from urllib.parse import quote
+ from types import SimpleNamespace
+ 
+@@ -16,9 +18,19 @@
+ sanreg = re.compile(r'(~|!|@|#|\$|%|\^|&|\*|\(|\)|\_|\+|\`|-|=|\[|\]|;|\'|,|\.|\/|\{|\}|\||:|"|<|>|\?)')
+ sanitize = lambda m: sanreg.sub(r'\1',m)
+ 
++# Posting has no timeout, so a slow or failing Discord must not hold up the
++# flag submission that caused it
++def deliver(webhook):
++    def post():
++        try:
++            webhook.execute()
++        except Exception as error:
++            logging.getLogger("discord_webhook").error("Discord webhook failed: %s", type(error).__name__)
++
++    threading.Thread(target=post, daemon=True).start()
++
+ def load(app):
+     config(app)
+-    TEAMS_MODE = ctfd_config.is_teams_mode()
+ 
+     if not app.config['DISCORD_WEBHOOK_URL']:
+         print("No DISCORD_WEBHOOK_URL set! Plugin disabled.")
+@@ -39,7 +51,7 @@
+                     challenge_id = request_data.get("challenge_id")
+                     challenge = Challenges.query.filter_by(id=challenge_id).first_or_404()
+                     solvers = Solves.query.filter_by(challenge_id=challenge.id)
+-                    if TEAMS_MODE:
++                    if ctfd_config.is_teams_mode():
+                         solvers = solvers.filter(Solves.team.has(hidden=False))
+                     else:
+                         solvers = solvers.filter(Solves.user.has(hidden=False))
+@@ -74,7 +86,7 @@
+                         message = app.config['DISCORD_WEBHOOK_MESSAGE'].format(**format_args)
+                     embed = DiscordEmbed(description=message)
+                     webhook.add_embed(embed)
+-                    webhook.execute()
++                    deliver(webhook)
+             return result
+         return wrapper
+ 
+@@ -131,7 +143,7 @@
+                     message = app.config['DISCORD_WEBHOOK_CHALL_MESSAGE'].format(**format_args)
+                     embed = DiscordEmbed(description=message)
+                     webhook.add_embed(embed)
+-                    webhook.execute()
++                    deliver(webhook)
+             return result
+         return wrapper
+ 

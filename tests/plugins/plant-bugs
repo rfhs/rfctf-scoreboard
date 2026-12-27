@@ -1,0 +1,55 @@
+#!/bin/bash
+# Checks the plugin suite itself: plants one bug at a time in the image and
+# expects the named test to fail. Usage: plant-bugs [test image]
+set -uo pipefail
+image="${1:-rfctf-scoreboard:test}"
+tests="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+plugins=/opt/CTFd/CTFd/plugins
+docker run --rm --entrypoint tar "${image}" -C "${plugins}" -c . | tar -x -C "${work}"
+
+# plant <name> <file> <sed expression> <test that must fail>
+plant() {
+  local broken="${work}/$1.broken"
+  sed -E "$3" "${work}/$2" > "${broken}"
+  if cmp -s "${broken}" "${work}/$2"; then
+    echo "FAIL $1: the bug doesn't apply any more"
+    return 1
+  fi
+  if docker run --rm --init --tmpfs /data --env WORKERS=2 --entrypoint /tests/plugins/run \
+    --volume "${tests}:/tests:ro" --volume "${broken}:${plugins}/$2:ro" \
+    "${image}" --deselect tests/first_blood -k "$4" > "${work}/$1.log" 2>&1; then
+    echo "FAIL $1: $4 didn't notice"
+    return 1
+  elif ! grep -q "^FAILED.*$4" "${work}/$1.log"; then
+    echo "FAIL $1: the suite broke in another way"
+    tail -5 "${work}/$1.log"
+    return 1
+  fi
+  echo "ok   $1"
+}
+
+vms=rfctf_vms
+pids=()
+plant players-start-any-time ${vms}/routes.py 's/return ctftime\(\) or is_admin\(\)/return True/' test_player_starts_only_during_the_game &
+pids+=($!)
+plant admins-held-to-game-time ${vms}/routes.py 's/return ctftime\(\) or is_admin\(\)/return ctftime()/' test_admin_does_everything_any_time &
+pids+=($!)
+plant admin-pages-open ${vms}/routes.py 's/^@admins_only$/@authed_only/' test_only_admins_reach_the_admin_pages &
+pids+=($!)
+plant key-outside-the-game ${vms}/routes.py '/def my_vm_key/,/return/s/if not may_play\(\)/if False/' test_player_sees_access_details_only_during_the_game &
+pids+=($!)
+plant reaps-the-next-event ${vms}/service.py 's/VirtualMachine.query.filter\(VirtualMachine.requested_at < end\)/VirtualMachine.query/' test_reaped_24_hours_after_the_end &
+pids+=($!)
+plant changed-message-format ${vms}/service.py 's/"scoreboard-uid": str\(vm.user_id\)/"scoreboard-uid": vm.user_id/' test_lifecycle_and_message_formats &
+pids+=($!)
+plant loses-failed-starts ${vms}/service.py '/create-host/,/raise/s/db.session.delete\(vm\)/pass/' test_nothing_changes_when_aws_fails &
+pids+=($!)
+plant poller-sees-old-data ${vms}/poller.py '/their replies would/,/remove/s/db.session.remove\(\)/pass/' test_vm_started_while_the_poller_waits &
+pids+=($!)
+plant discord-in-the-request ctfd-discord-webhook-plugin/webhook.py 's/threading.Thread\(target=post, daemon=True\).start\(\)/post()/' test_trouble_at_discord_does_not_touch_the_solve &
+pids+=($!)
+failed=0
+for pid in "${pids[@]}"; do wait "${pid}" || failed=1; done
+exit "${failed}"

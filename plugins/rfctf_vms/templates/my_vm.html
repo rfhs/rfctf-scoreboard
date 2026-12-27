@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% macro action_button(action, label, style, confirm=None) %}
+  <form method="post" action="{{ url_for('rfctf_vms.my_vm_action', action=action) }}" class="d-inline"
+      {% if confirm %}onsubmit="return confirm('{{ confirm }}')"{% endif %}>
+    <input type="hidden" name="nonce" value="{{ Session.nonce }}">
+    <button type="submit" id="vm-{{ action }}" class="btn {{ style }} m-1">{{ label }}</button>
+  </form>
+{% endmacro %}
+
+{% block content %}
+  <div class="jumbotron">
+    <div class="container">
+      <h1>My VM</h1>
+    </div>
+  </div>
+  <div class="container text-center">
+    {% include "components/errors.html" %}
+
+    {% if vm %}
+      {% if not may_play %}
+        <p id="vm-status">The game isn't running, so your VM is only here to be destroyed.</p>
+      {% elif vm.ready %}
+        <p id="vm-status">Your VM <strong>{{ vm.fqdn }}</strong> is ready.</p>
+        <p>
+          <a href="https://{{ vm.fqdn }}" target="_blank" rel="noopener noreferrer">Open the <em>beta</em> graphical environments</a>
+        </p>
+        <p>
+          <a id="vm-key" href="{{ url_for('rfctf_vms.my_vm_key') }}">Download your private key</a>, then run
+          <code>chmod 600 RFCTF_Key</code>
+        </p>
+        <table class="table table-striped align-middle text-start">
+          <thead>
+            <tr><th>Distro</th><th>Port</th><th>Access</th></tr>
+          </thead>
+          <tbody>
+            {% for name, port in distros %}
+              <tr>
+                <td>{{ name }}</td>
+                <td>{{ port }}</td>
+                <td><code>ssh -i RFCTF_Key root@{{ vm.fqdn }} -p {{ port }}</code></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p id="vm-status">Your VM is {{ "restarting" if vm.state == "restarting" else "being created" }}, please wait.</p>
+        <p>
+          This takes about 10 minutes, and this page refreshes by itself. If it has been more than 15 minutes, please
+          contact <a href="https://discord.gg/KaNvbzeNfm" target="_blank" rel="noopener noreferrer">support on Discord</a>.
+        </p>
+        <script>setTimeout(() => window.location.reload(), 30000);</script>
+      {% endif %}
+
+      {% if may_play and vm.state != "provisioning" %}
+        {{ action_button("restart", "Restart my VM", "btn-secondary") }}
+      {% endif %}
+      {{ action_button("destroy", "Destroy my VM", "btn-danger", "Destroy your VM and everything on it?") }}
+    {% elif may_play %}
+      <p id="vm-status">You don't have a VM.</p>
+      {{ action_button("start", "Start my VM", "btn-primary") }}
+    {% else %}
+      <p id="vm-status">VMs are available while the game is running.</p>
+    {% endif %}
+
+    <p class="mt-5">
+      <a href="https://discord.gg/iceman" target="_blank" rel="noopener noreferrer">Download the Flipper Zero firmware (Iceman version)</a>
+    </p>
+  </div>
+{% endblock %}

@@ -1,0 +1,210 @@
+"""What only shows in a real browser. Uses Chrome if it is installed, otherwise
+Playwright's own Chromium. Screenshots go to $SCREENSHOTS if that is set."""
+import os
+import re
+import shutil
+
+import pytest
+from playwright.sync_api import expect, sync_playwright
+
+from scoreboard import IMAGE, Scoreboard
+
+CHROME = shutil.which("google-chrome-stable") or shutil.which("google-chrome")
+
+
+@pytest.fixture(scope="module")
+def site(aws):
+    board = Scoreboard()
+    try:
+        board.run(IMAGE, *aws)
+        board.seed()
+        yield board
+    finally:
+        board.remove()
+
+
+@pytest.fixture(scope="module")
+def chrome():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome" if CHROME else None)
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def login(site, chrome, request):
+    contexts = []
+
+    def login(name, password="player-password"):
+        context = chrome.new_context(base_url=site.url, viewport={"width": 1280, "height": 1000})
+        contexts.append(context)
+        page = context.new_page()
+        page.errors = []
+        page.on("pageerror", lambda error: page.errors.append(str(error)))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto("/login")
+        page.fill("input[name=name]", name)
+        page.fill("input[name=password]", password)
+        page.click("input[type=submit], button[type=submit]")
+        page.wait_for_url(re.compile("^(?!.*/login).*$"))
+        return page
+
+    yield login
+    for index, context in enumerate(contexts):
+        for page in context.pages:
+            if os.environ.get("SCREENSHOTS"):
+                page.screenshot(path=f"{os.environ['SCREENSHOTS']}/{request.node.name}-{index}.png")
+        context.close()
+
+
+def open_challenge(page, name):
+    page.goto("/challenges")
+    page.locator("button.challenge-button", has_text=name).click()
+    expect(page.locator("#challenge-window")).to_contain_text("433 MHz")
+
+
+def test_solving_a_first_blood_challenge(login):
+    page = login("red-1")
+    open_challenge(page, "unsolved blood")
+    window = page.locator("#challenge-window")
+    expect(window).to_contain_text("Bonus for 1st solve: 7")
+
+    page.fill("#challenge-input", "wrong")
+    page.click("#challenge-submit")
+    expect(window).to_contain_text("Incorrect")
+    page.fill("#challenge-input", "flag for unsolved blood")
+    page.click("#challenge-submit")
+    expect(window).to_contain_text("Correct")
+    # Leaving while CTFd reloads the challenges would be an error of its own
+    expect(page.locator("button.challenge-solved", has_text="unsolved blood")).to_have_count(1)
+    assert page.errors == []
+
+    # CTFd's own script on this page fails once before its data arrives, so
+    # page.errors says nothing here
+    page.goto("/team")
+    expect(page.locator("main")).to_contain_text(re.compile("First Blood|1st", re.I))
+
+
+def solves_tab(page):
+    """What each row shows: medal color or None, name, bonus."""
+    page.click(".challenge-solves")
+    expect(page.locator("#challenge-solves-names tr").first).to_be_visible()
+    return page.evaluate("""() => [...document.querySelectorAll("#challenge-solves-names tr")].map(row => {
+        const cell = row.querySelector("td");
+        const medal = getComputedStyle(cell, "::before"), bonus = getComputedStyle(cell, "::after");
+        const shown = style => !["none", "normal"].includes(style.content);
+        return [shown(medal) ? medal.color : null, cell.innerText.trim(), shown(bonus) ? bonus.content : null];
+    })""")
+
+
+def test_medals_on_the_solves_tab(login):
+    page = login("red-1")
+    open_challenge(page, "blood 1")
+    # A hidden team solved it first, and there is no bonus for the 2nd place
+    assert solves_tab(page) == [
+        ["rgb(249, 173, 14)", "red", '"1st +30"'],
+        [None, "blue", None],
+        ["rgb(223, 126, 8)", "gr'een", '"3rd +10"'],
+    ]
+    if os.environ.get("SCREENSHOTS"):
+        page.wait_for_timeout(500)
+        for mode in ("light", "dark"):
+            page.evaluate("mode => document.documentElement.setAttribute('data-bs-theme', mode)", mode)
+            page.screenshot(path=f"{os.environ['SCREENSHOTS']}/medals-{mode}.png")
+    page.keyboard.press("Escape")
+    expect(page.locator("#challenge-window")).to_be_hidden()
+
+    page.locator("button.challenge-button", has_text="dynamic 1").click()
+    expect(page.locator("#challenge-window")).to_contain_text("About dynamic 1")
+    assert solves_tab(page) == [[None, name, None] for name in ("red", "blue", "gr'een")]
+    assert page.errors == []
+
+
+def test_players_vm(login):
+    page = login("red-2")
+    page.goto("/scoreboard")
+    page.click("a[href='/my-vm']")
+    page.click("#vm-start")
+    expect(page.locator("#vm-status")).to_contain_text("being created")
+    for _ in range(40):
+        if "is ready" in page.inner_text("#vm-status"):
+            break
+        page.wait_for_timeout(500)
+        page.reload()
+    expect(page.locator("#vm-status")).to_contain_text("is ready")
+    expect(page.locator("table")).to_contain_text("-p 2204")
+    with page.expect_download() as download:
+        page.click("#vm-key")
+    assert download.value.suggested_filename == "RFCTF_Key"
+    page.click("#vm-restart")
+    expect(page.locator("#vm-status")).to_contain_text(re.compile("restarting|is ready"))
+    page.click("#vm-destroy")
+    expect(page.locator("#vm-status")).to_contain_text("don't have a VM")
+    assert page.errors == []
+
+
+def test_admins_vms(login):
+    page = login("admin", "admin-password")
+    page.goto("/admin/vms")
+    page.fill("input[name=user]", "teamless")
+    page.click("#vm-start")
+    row = page.locator("#vms tr", has_text="teamless")
+    expect(row).to_be_visible()
+    row.get_by_role("button", name="Destroy").click()
+    expect(page.locator("#vms tr", has_text="teamless")).to_have_count(0)
+    assert page.errors == []
+
+
+def test_admin_edits_first_blood_bonuses(login):
+    page = login("admin", "admin-password")
+    page.goto("/admin/challenges")
+    page.click("a:has-text('blood 2')")
+    bonus = page.locator("input[name='first_blood_bonus[0]']")
+    expect(bonus).to_have_value("5")
+    bonus.fill("6")
+    page.get_by_role("button", name="Update").click()
+    expect(page.locator("body")).to_contain_text("has been updated")
+    page.reload()
+    expect(bonus).to_have_value("6")
+
+
+def in_sight(locator):
+    """Nothing, such as the fixed navigation bar, covers it."""
+    return locator.evaluate("""element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const box = range.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return top === element;
+    }""")
+
+
+@pytest.mark.parametrize("header", ("ours", "none"))
+def test_countdown_is_in_sight(login, site, header):
+    page = login("blue-1")
+    if header == "none":
+        page.route(f"{site.url}/scoreboard", lambda route: route.fulfill(
+            response=(response := route.fetch()),
+            body=re.sub(r'<br><br><h3[^>]*id="gameend"></h3>', "", response.text()),
+        ))
+    page.goto("/scoreboard")
+    expect(page.locator("#gameend")).to_contain_text("Game ends in")
+    assert in_sight(page.locator("#gameend"))
+    assert page.errors == []
+
+
+def test_countdown_and_logo(login, site):
+    page = login("blue-0")
+    page.goto("/scoreboard")
+    line = page.locator("#gameend")
+    expect(line).to_contain_text(re.compile(r"Game ends in 0d 23h \d+m \d+s"))
+    first = line.inner_text()
+    expect(line).not_to_have_text(first)
+    assert page.goto("/themes/rfhstheme/static/img/rfhstitle.svg").ok
+
+    # The same page once the game is over, as if it had been left open
+    page.goto("/scoreboard")
+    page.clock.install()
+    page.reload()
+    page.clock.fast_forward("25:00:00")
+    expect(line).to_have_text("CTF has ENDED")

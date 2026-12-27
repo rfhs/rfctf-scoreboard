@@ -1,0 +1,191 @@
+#!/bin/bash
+# Prepares /data, brings the database up to this image's version, then hands
+# over to supervisord. Nothing is served until the database is ready.
+set -euo pipefail
+. /usr/local/lib/scoreboard/common.sh
+
+IMAGE_VERSION="$(version_field /etc/scoreboard/version IMAGE_VERSION)"
+CTFD_VERSION="$(version_field /etc/scoreboard/version CTFD_VERSION)"
+
+prepare_directories() {
+  install -d -m 755 "${RUN}"
+  chown mysql: "${RUN}"
+  install -d -m 700 -o root -g root "${DATA}/secrets" "${BACKUPS}"
+  install -d -m 700 -o mysql -g mysql "${DATA}/mysql"
+  install -d -m 700 -o redis -g redis "${DATA}/redis"
+  install -d -m 755 -o ctfd -g ctfd "${DATA}/uploads" "${DATA}/logs"
+}
+
+start_mariadb() {
+  mariadbd --defaults-file="${MYCNF}" &
+  MARIADB_PID=$!
+  local _
+  for _ in $(seq 600); do
+    mariadb-admin --defaults-file="${MYCNF}" ping > /dev/null 2>&1 && return
+    kill -0 "${MARIADB_PID}" 2> /dev/null || die "MariaDB failed to start"
+    sleep 0.2
+  done
+  die "MariaDB didn't become ready"
+}
+
+stop_mariadb() {
+  mariadb-admin --defaults-file="${MYCNF}" shutdown
+  wait "${MARIADB_PID}"
+}
+
+create_database() {
+  log "creating a new database"
+  INITIALIZING="${DATA}/mysql.new/.scoreboard-initializing"
+  rm -rf "${DATA}/mysql.new"
+  install -d -m 700 -o mysql -g mysql "${DATA}/mysql.new"
+  mariadb-install-db --user=mysql --datadir="${DATA}/mysql.new" \
+    --auth-root-authentication-method=socket --skip-test-db > /dev/null
+  # Removed once the database has been migrated or restored; until then it
+  # has never held anything worth keeping
+  touch "${INITIALIZING}"
+  rm -rf "${DATA}/mysql"
+  mv "${DATA}/mysql.new" "${DATA}/mysql"
+}
+
+has_database() {
+  [ -d "${DATA}/mysql/mysql" ] && [ ! -f "${DATA}/mysql/.scoreboard-initializing" ]
+}
+
+grant_access() {
+  db <<SQL
+CREATE DATABASE IF NOT EXISTS ctfd CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+CREATE USER IF NOT EXISTS 'ctfd'@'127.0.0.1';
+ALTER USER 'ctfd'@'127.0.0.1' IDENTIFIED BY '${DB_PASSWORD}';
+GRANT ALL PRIVILEGES ON ctfd.* TO 'ctfd'@'127.0.0.1';
+SQL
+}
+
+refuse_downgrade() {
+  local data_ctfd data_mariadb
+  data_ctfd="$(version_field "$1" CTFD_VERSION)"
+  data_mariadb="$(version_field "$1" MARIADB_VERSION)"
+  if older "${CTFD_VERSION}" "${data_ctfd}"; then
+    die "$2 is from CTFd ${data_ctfd}, newer than this image's ${CTFD_VERSION}." \
+      "Use the newer image, or restore an older backup (docs/upgrading.md)."
+  fi
+  if [ "$2" = "this data" ] && older "$(mariadb_series)" "${data_mariadb}"; then
+    die "this data is from MariaDB ${data_mariadb}, newer than this image's $(mariadb_series)." \
+      "Use the newer image, or restore an older backup (docs/upgrading.md)."
+  fi
+}
+
+# A restore starts from an empty database directory, so it also works when the
+# current one is damaged or too new for this image. The old one is kept.
+prepare_restore() {
+  local file
+  file="${BACKUPS}/$(cat "${RESTORE_FILE}")"
+  [ -f "${file}" ] || die "no backup ${file}; delete ${RESTORE_FILE} to start without restoring"
+  gzip -t "${file}" || die "${file} is damaged; delete ${RESTORE_FILE} to start without restoring"
+  backup_version "${file}" > "${RUN}/restore-version"
+  [ -s "${RUN}/restore-version" ] || die "${file} wasn't made by scoreboard-backup"
+  refuse_downgrade "${RUN}/restore-version" "$(basename "${file}")"
+  RESTORE_FROM="${file}"
+  if has_database; then
+    mv "${DATA}/mysql" "${DATA}/mysql.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+    install -d -m 700 -o mysql -g mysql "${DATA}/mysql"
+  fi
+}
+
+finish_restore() {
+  log "restoring $(basename "${RESTORE_FROM}")"
+  load_backup "${RESTORE_FROM}"
+  local uploads="${RESTORE_FROM%.sql.gz}.uploads.tar.gz"
+  if [ -f "${uploads}" ]; then
+    tar -xzf "${uploads}" -C "${DATA}/uploads"
+    chown -R ctfd:ctfd "${DATA}/uploads"
+  fi
+  # Cached settings and sessions belong to the database that was replaced
+  rm -f "${DATA}/redis/dump.rdb"
+  cp "${RUN}/restore-version" "${VERSION_FILE}"
+  rm -f "${PENDING_FILE}" "${RESTORE_FILE}" "${DATA}/mysql/.scoreboard-initializing"
+}
+
+migrate() {
+  redis-server --port 0 --unixsocket "${RUN}/migrate-redis.sock" --unixsocketperm 777 \
+    --save '' --dir "${RUN}" --daemonize no > /dev/null &
+  local redis_pid=$! status=0
+  # An empty cache of its own: the one players' sessions are in may hold
+  # settings from the old version
+  REDIS_URL="unix://${RUN}/migrate-redis.sock" WORKERS=1 as_ctfd bash -c 'python ping.py && flask db upgrade' || status=$?
+  kill "${redis_pid}" && wait "${redis_pid}" || true
+  return "${status}"
+}
+
+upgrade() {
+  local backup
+  if [ -f "${VERSION_FILE}" ]; then
+    if [ -f "${PENDING_FILE}" ]; then
+      # Schema changes can't be rolled back, so a half-finished upgrade can
+      # only be repeated from the state before it. Nothing has been served
+      # since that backup was made.
+      backup="${BACKUPS}/$(cat "${PENDING_FILE}")"
+      log "the last upgrade didn't finish; starting over from $(basename "${backup}")"
+      load_backup "${backup}" || die "could not load ${backup}"
+    else
+      backup="${BACKUPS}/$(date -u +%Y%m%dT%H%M%SZ)-$(version_field "${VERSION_FILE}" IMAGE_VERSION)-upgrade.sql.gz"
+      log "upgrading from $(version_field "${VERSION_FILE}" IMAGE_VERSION) to ${IMAGE_VERSION}; backing up first"
+      write_backup "${backup}" "${VERSION_FILE}" || die "the backup failed, so the upgrade was not started"
+      basename "${backup}" > "${PENDING_FILE}.new"
+      mv "${PENDING_FILE}.new" "${PENDING_FILE}"
+      sync
+    fi
+    mariadb-upgrade --defaults-file="${MYCNF}" --silent
+  fi
+
+  migrate || die "the database migration failed. The data from before it is safe in ${BACKUPS};" \
+    "starting any image again begins from there"
+
+  # Settings cached by the old version
+  redis_flush_settings
+  { cat /etc/scoreboard/version; printf 'MARIADB_VERSION=%s\n' "$(mariadb_series)"; } > "${VERSION_FILE}.new"
+  mv "${VERSION_FILE}.new" "${VERSION_FILE}"
+  rm -f "${PENDING_FILE}" "${DATA}/mysql/.scoreboard-initializing"
+  sync
+  find "${BACKUPS}" -name '*-upgrade.sql.gz' | sort -r | tail -n "+$((KEEP_UPGRADE_BACKUPS + 1))" | xargs -r rm -f
+}
+
+redis_flush_settings() {
+  [ -f "${DATA}/redis/dump.rdb" ] || return 0
+  redis-server --port 0 --unixsocket "${RUN}/flush-redis.sock" --dir "${DATA}/redis" --save '' > /dev/null &
+  local redis_pid=$! _
+  for _ in $(seq 100); do
+    [ "$(redis-cli -s "${RUN}/flush-redis.sock" ping 2> /dev/null)" = PONG ] && break
+    sleep 0.1
+  done
+  redis-cli -s "${RUN}/flush-redis.sock" --scan --pattern 'flask_cache_*' \
+    | xargs -r -d '\n' redis-cli -s "${RUN}/flush-redis.sock" del > /dev/null
+  redis-cli -s "${RUN}/flush-redis.sock" save > /dev/null
+  kill "${redis_pid}" && wait "${redis_pid}" || true
+  chown redis: "${DATA}/redis/dump.rdb"
+}
+
+mountpoint -q "${DATA}" || log "WARNING: ${DATA} is not a mount; everything is lost when this container is removed"
+prepare_directories
+load_secrets
+
+RESTORE_FROM=
+if [ -f "${RESTORE_FILE}" ]; then
+  prepare_restore
+elif [ -f "${VERSION_FILE}" ]; then
+  refuse_downgrade "${VERSION_FILE}" "this data"
+elif has_database; then
+  die "${DATA}/mysql exists but ${VERSION_FILE} doesn't, so there's no telling which version wrote it"
+fi
+has_database || create_database
+
+start_mariadb
+grant_access
+[ -z "${RESTORE_FROM}" ] || finish_restore
+if [ ! -f "${VERSION_FILE}" ] || [ -f "${PENDING_FILE}" ] \
+  || [ "$(version_field "${VERSION_FILE}" IMAGE_VERSION)" != "${IMAGE_VERSION}" ]; then
+  upgrade
+fi
+stop_mariadb
+
+log "starting ${IMAGE_VERSION}"
+exec supervisord -c /etc/scoreboard/supervisord.conf

@@ -1,0 +1,62 @@
+{% extends "admin/base.html" %}
+
+{% macro action_button(url, label, style, confirm=None) %}
+	<form method="post" action="{{ url }}" class="d-inline"
+		{% if confirm %}onsubmit="return confirm({{ confirm | tojson | forceescape }})"{% endif %}>
+		<input type="hidden" name="nonce" value="{{ Session.nonce }}">
+		<button type="submit" class="btn btn-sm {{ style }}">{{ label }}</button>
+	</form>
+{% endmacro %}
+
+{% block content %}
+<div class="jumbotron">
+	<div class="container">
+		<h1>Contestant VMs</h1>
+	</div>
+</div>
+<div class="container">
+	{% for info in infos %}<div class="alert alert-info" role="alert">{{ info }}</div>{% endfor %}
+	{% for error in errors %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endfor %}
+
+	<form method="post" action="{{ url_for('rfctf_vms.admin_start') }}" class="form-inline mb-3">
+		<input type="hidden" name="nonce" value="{{ Session.nonce }}">
+		<input type="text" name="user" class="form-control mr-2" placeholder="User name or ID" required>
+		<button type="submit" id="vm-start" class="btn btn-primary">Start a VM</button>
+	</form>
+
+	<table class="table table-striped" id="vms">
+		<thead>
+			<tr><th>User</th><th>VM</th><th>State</th><th>Requested (UTC)</th><th></th></tr>
+		</thead>
+		<tbody>
+			{% for vm in vms %}
+			<tr data-user-id="{{ vm.user_id }}">
+				<td>
+					{% if vm.user_id in names %}
+					<a href="{{ url_for('admin.users_detail', user_id=vm.user_id) }}">{{ names[vm.user_id] }}</a>
+					{% else %}
+					deleted user {{ vm.user_id }}
+					{% endif %}
+				</td>
+				<td>{% if vm.fqdn %}<a href="https://{{ vm.fqdn }}" target="_blank" rel="noopener noreferrer">{{ vm.fqdn }}</a>{% else %}{{ vm.hostname }}{% endif %}</td>
+				<td>{{ vm.state }}</td>
+				<td>{{ vm.requested_at.strftime("%Y-%m-%d %H:%M") }}</td>
+				<td class="text-right">
+					<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('rfctf_vms.admin_key', user_id=vm.user_id) }}">Key</a>
+					{% if vm.state != "provisioning" %}
+					{{ action_button(url_for('rfctf_vms.admin_action', user_id=vm.user_id, action='restart'), "Restart", "btn-secondary") }}
+					{% endif %}
+					{{ action_button(url_for('rfctf_vms.admin_action', user_id=vm.user_id, action='destroy'), "Destroy", "btn-danger", "Destroy " ~ vm.hostname ~ "?") }}
+				</td>
+			</tr>
+			{% else %}
+			<tr><td colspan="5" class="text-center">No VMs are running.</td></tr>
+			{% endfor %}
+		</tbody>
+	</table>
+
+	{% if vms %}
+	{{ action_button(url_for('rfctf_vms.admin_destroy_all'), "Destroy all " ~ (vms | length), "btn-danger", "Destroy all " ~ (vms | length) ~ " VMs?") }}
+	{% endif %}
+</div>
+{% endblock %}
