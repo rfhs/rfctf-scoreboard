@@ -112,7 +112,8 @@ migrate() {
   # An empty cache of its own: the one players' sessions are in may hold
   # settings from the old version
   REDIS_URL="unix://${RUN}/migrate-redis.sock" WORKERS=1 as_ctfd bash -c 'python ping.py && flask db upgrade' || status=$?
-  kill "${redis_pid}" && wait "${redis_pid}" || true
+  kill "${redis_pid}" || true
+  wait "${redis_pid}" || true
   return "${status}"
 }
 
@@ -160,7 +161,8 @@ redis_flush_settings() {
   redis-cli -s "${RUN}/flush-redis.sock" --scan --pattern 'flask_cache_*' \
     | xargs -r -d '\n' redis-cli -s "${RUN}/flush-redis.sock" del > /dev/null
   redis-cli -s "${RUN}/flush-redis.sock" save > /dev/null
-  kill "${redis_pid}" && wait "${redis_pid}" || true
+  kill "${redis_pid}" || true
+  wait "${redis_pid}" || true
   chown redis: "${DATA}/redis/dump.rdb"
 }
 
