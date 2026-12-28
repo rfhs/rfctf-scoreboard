@@ -61,4 +61,4 @@ CI runs everything on each push and publishes `ghcr.io/rfhs/rfctf-scoreboard` fr
 
 ## License
 
-Our code is under the Apache License 2.0, see [LICENSE](LICENSE), like CTFd and CTFd_first_blood. Everything else in the image keeps its own license.
+Our code is under the Apache License 2.0, see [LICENSE](LICENSE), like CTFd, CTFd_first_blood and ctfd-discord-webhook-plugin. Everything else in the image keeps its own license.
