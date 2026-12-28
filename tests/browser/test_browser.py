@@ -168,6 +168,33 @@ def test_admin_edits_first_blood_bonuses(login):
     expect(bonus).to_have_value("6")
 
 
+@pytest.mark.parametrize("action", ("hide-challenges", "wipe-scores", "wipe-notifications"))
+def test_resetting_takes_two_clicks(login, action):
+    page = login("admin", "admin-password")
+    page.goto("/admin")
+    page.get_by_role("link", name="Between games").click()
+    expect(page.locator("#backup-warning")).to_be_visible()
+    posts = []
+    page.on("request", lambda request: posts.append(request.url) if request.method == "POST" else None)
+    panel = page.locator(f"#{action}")
+    confirm = panel.get_by_role("button", name=re.compile("^Yes, "))
+    expect(confirm).to_be_hidden()
+    panel.locator("summary").dblclick()
+    expect(confirm).to_be_hidden()
+    panel.locator("summary").click()
+    expect(confirm).to_be_visible()
+    expect(panel).to_contain_text("Have you made one?")
+    if os.environ.get("SCREENSHOTS"):
+        page.screenshot(path=f"{os.environ['SCREENSHOTS']}/{action}-confirm.png", full_page=True)
+    assert posts == []
+    # The other two would take away what the rest of this suite looks at
+    if action == "wipe-notifications":
+        confirm.click()
+        expect(page.locator(".alert-info")).to_contain_text("Notifications deleted: ")
+        assert len(posts) == 1
+    assert page.errors == []
+
+
 def in_sight(locator):
     """Nothing, such as the fixed navigation bar, covers it."""
     return locator.evaluate("""element => {

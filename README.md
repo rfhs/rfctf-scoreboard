@@ -5,6 +5,7 @@ The scoreboard of the [RF Hackers Sanctuary](https://rfhackers.com) RF Capture t
 | Part | What it adds |
 |---|---|
 | [`plugins/rfctf_vms`](plugins/rfctf_vms) | A cloud VM for each contestant: start, restart, destroy, key download. Admins manage everyone's |
+| [`plugins/rfctf_reset`](plugins/rfctf_reset) | Admin page to hide all challenges, wipe scores and wipe notifications between games |
 | [`plugins/rfctf_countdown`](plugins/rfctf_countdown) | The time left in the game |
 | [CTFd_first_blood](https://github.com/rfhs/CTFd_first_blood) | Bonus points for the first solves of a challenge. Our fork of [the original](https://github.com/krzys-h/CTFd_first_blood) by krzys-h, by way of [Feals-404's fork](https://github.com/Feals-404/CTFd_first_blood) |
 | [ctfd-discord-webhook-plugin](https://github.com/sigpwny/ctfd-discord-webhook-plugin) | Announces solves on Discord. Patched here so that a slow Discord doesn't slow a flag submission down |
@@ -31,7 +32,7 @@ It listens on `127.0.0.1:8000` and keeps its data in `/srv/rfctf-scoreboard`; th
 | Back up | `docker exec scoreboard scoreboard-backup` |
 | Go back to a backup | `run-scoreboard --restore <name>` |
 | Load a CTFd export | [docs/importing.md](docs/importing.md) |
-| Reset scores and hide the challenges for the next event | `docker exec scoreboard scoreboard-reset --yes` (backs up first) |
+| Reset scores and hide the challenges for the next event | `docker exec scoreboard scoreboard-reset --yes` (backs up first), or Admin Panel → Between games (**doesn't** back up) |
 
 ## Contestant VMs
 
