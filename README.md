@@ -58,3 +58,7 @@ tests/run          # every test suite
 To move to a new CTFd release, change `CTFD_VERSION` in `versions.env`. If the database suite then reports a different schema, `UPDATE_SCHEMA=1 tests/run db` rewrites `tests/db/schema.txt`, so the change shows up in review.
 
 CI runs everything on each push and publishes `ghcr.io/rfhs/rfctf-scoreboard` from `main` once all of it passes. Every Monday it also tests the newest CTFd release, without publishing.
+
+## License
+
+Our code is under the Apache License 2.0, see [LICENSE](LICENSE), like CTFd and CTFd_first_blood. Everything else in the image keeps its own license.
