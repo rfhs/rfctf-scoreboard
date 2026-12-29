@@ -2,13 +2,12 @@ import logging
 import time
 
 from botocore.exceptions import BotoCoreError, ClientError
-from flask import current_app
 from flask.cli import AppGroup
 from sqlalchemy.exc import SQLAlchemyError
 
 from CTFd.models import db
 
-from . import service
+from . import service, settings
 
 log = logging.getLogger("rfctf_vms")
 
@@ -17,7 +16,7 @@ cli = AppGroup("rfctf-vms", help="Contestant VMs")
 
 def poll_once(wait=20):
     """Handles the replies that are waiting. Returns how many there were."""
-    queue = current_app.config["RFCTF_SQS_RECEIVE_URL"]
+    queue = settings.get(settings.REPLY_QUEUE)
     messages = (
         service.sqs()
         .receive_message(QueueUrl=queue, MaxNumberOfMessages=10, WaitTimeSeconds=wait)
@@ -41,21 +40,24 @@ def poll_once(wait=20):
 
 @cli.command("poll")
 def poll():
-    """Waits for replies from AWS and cleans up after the game, forever."""
+    """Waits for replies from VMs, forever."""
     # basicConfig() does nothing here: the root logger already has a handler
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("[vm-poller] %(message)s"))
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     log.propagate = False
-    if not service.configured():
-        log.info("no queues are configured, so there is nothing to do")
-        while True:
-            time.sleep(3600)
-    log.info("waiting for replies")
+    waiting = None
     while True:
         try:
-            service.reap()
+            # Or it would keep seeing the settings as they were
+            db.session.remove()
+            if waiting != service.configured():
+                waiting = service.configured()
+                log.info("waiting for replies" if waiting else "no queues are set, so there is nothing to do")
+            if not waiting:
+                time.sleep(10)
+                continue
             poll_once()
         except (BotoCoreError, ClientError, SQLAlchemyError) as error:
             log.error("trying again in 30s: %s", error)

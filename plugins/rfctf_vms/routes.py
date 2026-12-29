@@ -1,6 +1,7 @@
 from flask import (
     Blueprint,
     abort,
+    current_app,
     make_response,
     redirect,
     render_template,
@@ -9,12 +10,13 @@ from flask import (
 )
 
 from CTFd.models import Users
+from CTFd.plugins import Menu
 from CTFd.utils.dates import ctftime
 from CTFd.utils.decorators import admins_only, authed_only, require_verified_emails
 from CTFd.utils.helpers import error_for, get_errors, get_infos, info_for
 from CTFd.utils.user import get_current_user, is_admin
 
-from . import service
+from . import service, settings
 from .models import VirtualMachine
 
 blueprint = Blueprint("rfctf_vms", __name__, template_folder="templates")
@@ -22,9 +24,19 @@ blueprint = Blueprint("rfctf_vms", __name__, template_folder="templates")
 DISTROS = [("Pentoo", 2201), ("Kali", 2202), ("Parrot", 2203), ("BlackArch", 2204)]
 
 
+MY_VM = Menu(title="My VM", route="/my-vm", link_target=None)
+
+
+@blueprint.before_app_request
+def update_menu():
+    # The queues can be set in any worker while this one is running
+    others = [entry for entry in current_app.plugin_menu_bar if entry != MY_VM]
+    current_app.plugin_menu_bar = others + [MY_VM] * service.configured()
+
+
 @blueprint.before_request
 def require_queues():
-    if not service.configured():
+    if request.path.startswith("/my-vm") and not service.configured():
         abort(404)
 
 
@@ -79,9 +91,7 @@ def my_vm_key():
     return key_download(service.get(get_current_user().id))
 
 
-@blueprint.route("/admin/vms")
-@admins_only
-def admin_vms():
+def admin_page(entered=None, errors=()):
     vms = VirtualMachine.query.order_by(VirtualMachine.requested_at.desc()).all()
     names = dict(
         Users.query.with_entities(Users.id, Users.name).filter(
@@ -92,9 +102,32 @@ def admin_vms():
         "plugins/rfctf_vms/templates/admin_vms.html",
         vms=vms,
         names=names,
+        settings=settings.SETTINGS,
+        entered=entered or {s.name: s.value for s in settings.SETTINGS},
+        problems=settings.problems(),
         infos=get_infos(),
-        errors=get_errors(),
+        errors=[*get_errors(), *errors],
     )
+
+
+@blueprint.route("/admin/vms")
+@admins_only
+def admin_vms():
+    return admin_page()
+
+
+@blueprint.route("/admin/vms/settings", methods=["POST"])
+@admins_only
+def admin_settings():
+    entered = {
+        s.name: "\n".join(request.form.get(s.name, "").split())
+        for s in settings.SETTINGS
+    }
+    errors = settings.save(entered, queues_locked=VirtualMachine.query.count() > 0)
+    if errors:
+        return admin_page(entered, [*errors, "Nothing was saved."]), 400
+    info_for("rfctf_vms.admin_vms", "Settings saved.")
+    return redirect(url_for("rfctf_vms.admin_vms"))
 
 
 @blueprint.route("/admin/vms/start", methods=["POST"])

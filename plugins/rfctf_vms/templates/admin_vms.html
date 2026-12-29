@@ -18,6 +18,13 @@
 	{% for info in infos %}<div class="alert alert-info" role="alert">{{ info }}</div>{% endfor %}
 	{% for error in errors %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endfor %}
 
+	{% if problems %}
+	<div class="alert alert-warning" role="alert" id="vm-problems">
+		No VM can be started until this is fixed in the <a href="#vm-settings">settings</a>:
+		<ul class="mb-0">{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+	</div>
+	{% endif %}
+
 	<form method="post" action="{{ url_for('rfctf_vms.admin_start') }}" class="form-inline mb-3">
 		<input type="hidden" name="nonce" value="{{ Session.nonce }}">
 		<input type="text" name="user" class="form-control mr-2" placeholder="User name or ID" required>
@@ -26,7 +33,7 @@
 
 	<table class="table table-striped" id="vms">
 		<thead>
-			<tr><th>User</th><th>VM</th><th>State</th><th>Requested (UTC)</th><th></th></tr>
+			<tr><th>User</th><th>VM</th><th>State</th><th title="How many times the VM has started and reported in">Boots</th><th>Requested (UTC)</th><th>Deletes itself (UTC)</th><th></th></tr>
 		</thead>
 		<tbody>
 			{% for vm in vms %}
@@ -40,8 +47,13 @@
 				</td>
 				<td>{% if vm.fqdn %}<a href="https://{{ vm.fqdn }}" target="_blank" rel="noopener noreferrer">{{ vm.fqdn }}</a>{% else %}{{ vm.hostname }}{% endif %}</td>
 				<td>{{ vm.state }}</td>
-				<td>{{ vm.requested_at.strftime("%Y-%m-%d %H:%M") }}</td>
-				<td class="text-right">
+				<td class="vm-boots">{{ vm.boots }}</td>
+				<td class="text-nowrap">{{ vm.requested_at.strftime("%Y-%m-%d %H:%M") }}</td>
+				<td class="vm-expiry text-nowrap">
+					{% if vm.expires_at %}{{ vm.expires_at.strftime("%Y-%m-%d %H:%M") }}{% else %}never{% endif %}
+					{% if vm.overdue %}<span class="badge badge-danger" title="It should be gone. It may be powered off, or may never have started properly. Destroy it here.">overdue</span>{% endif %}
+				</td>
+				<td class="text-right text-nowrap">
 					<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('rfctf_vms.admin_key', user_id=vm.user_id) }}">Key</a>
 					{% if vm.state != "provisioning" %}
 					{{ action_button(url_for('rfctf_vms.admin_action', user_id=vm.user_id, action='restart'), "Restart", "btn-secondary") }}
@@ -50,7 +62,7 @@
 				</td>
 			</tr>
 			{% else %}
-			<tr><td colspan="5" class="text-center">No VMs are running.</td></tr>
+			<tr><td colspan="7" class="text-center">No VMs are running.</td></tr>
 			{% endfor %}
 		</tbody>
 	</table>
@@ -58,5 +70,23 @@
 	{% if vms %}
 	{{ action_button(url_for('rfctf_vms.admin_destroy_all'), "Destroy all " ~ (vms | length), "btn-danger", "Destroy all " ~ (vms | length) ~ " VMs?") }}
 	{% endif %}
+
+	<h3 class="mt-5" id="vm-settings">Settings</h3>
+	<p>They apply to VMs started from now on.</p>
+	<form method="post" action="{{ url_for('rfctf_vms.admin_settings') }}">
+		<input type="hidden" name="nonce" value="{{ Session.nonce }}">
+		{% for setting in settings %}
+		<div class="form-group">
+			<label for="{{ setting.name }}">{{ setting.label }}</label>
+			{% if setting.name == "rfctf_vm_ssh_import_ids" %}
+			<textarea class="form-control" rows="3" id="{{ setting.name }}" name="{{ setting.name }}" aria-describedby="{{ setting.name }}-help">{{ entered[setting.name] }}</textarea>
+			{% else %}
+			<input type="text" class="form-control" id="{{ setting.name }}" name="{{ setting.name }}" value="{{ entered[setting.name] }}" aria-describedby="{{ setting.name }}-help">
+			{% endif %}
+			<small class="form-text text-muted" id="{{ setting.name }}-help">{{ setting.help }}</small>
+		</div>
+		{% endfor %}
+		<button type="submit" id="vm-save" class="btn btn-primary">Save settings</button>
+	</form>
 </div>
 {% endblock %}

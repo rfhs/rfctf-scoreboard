@@ -60,8 +60,6 @@ os.environ.update(
     AWS_ACCESS_KEY_ID="test",
     AWS_SECRET_ACCESS_KEY="test",
     AWS_REGION="us-east-1",
-    RFCTF_SQS_SEND_URL="set by each test",
-    RFCTF_SQS_RECEIVE_URL="set by each test",
     DISCORD_WEBHOOK_URL=DISCORD.url,
     DISCORD_WEBHOOK_LIMIT="2",
     DISCORD_WEBHOOK_MESSAGE="{team}|{user}|{fsolves}|{challenge}",
@@ -70,7 +68,7 @@ os.environ.update(
 
 
 class FakeAws:
-    """Stands in for what answers the queues on the real AWS side."""
+    """Stands in for the Lambda and the VMs it starts."""
 
     def __init__(self):
         self.sqs = boto3.client(
@@ -109,7 +107,7 @@ class FakeAws:
         )
 
     def answer(self, request):
-        fqdn = f"{request['hostname']}.contestant.test"
+        fqdn = f"{request['hostname']}.{request.get('domain-name', 'contestant.test')}"
         self.reply(
             f"{request['transaction-id']},{fqdn},working,192.0.2.1,us-east-1,i-0123"
         )
@@ -182,9 +180,19 @@ def app():
 
 @pytest.fixture
 def aws(app):
+    from CTFd.utils import set_config
+
     fake = FakeAws()
-    app.config["RFCTF_SQS_SEND_URL"] = fake.requests_url
-    app.config["RFCTF_SQS_RECEIVE_URL"] = fake.replies_url
+    for key, value in {
+        "rfctf_vm_request_queue": fake.requests_url,
+        "rfctf_vm_reply_queue": fake.replies_url,
+        "rfctf_vm_image_id": "ami-0123456789abcdef0",
+        "rfctf_vm_instance_type": "t3.large",
+        "rfctf_vm_domain": "contestant.test",
+        "rfctf_vm_hosted_zone": "Z0123456789",
+        "rfctf_vm_ssh_import_ids": "gh:one\ngh:two-",
+    }.items():
+        set_config(key, value)
     return fake
 
 

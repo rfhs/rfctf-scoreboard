@@ -1,9 +1,10 @@
 """What can be done with a VM. Who may do it is decided in routes.py.
 
-The queues' message formats are fixed by the AWS side, which isn't in this
-repository. Requests are JSON with exactly the keys sent below. Replies are
-"<transaction id>,<fqdn>,working,<ip>,<region>,<instance>".
+The message formats are shared with a Lambda and with the VMs' own startup
+scripts, neither of which is in this repository: see docs/contestant-vms.md
+before changing them.
 """
+import calendar
 import datetime
 import json
 import logging
@@ -28,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from CTFd.models import db
 from CTFd.utils import get_config
 
+from . import settings
 from .models import PROVISIONING, READY, RESTARTING, VirtualMachine
 
 log = logging.getLogger("rfctf_vms")
@@ -46,9 +48,8 @@ class BadReply(ValueError):
     pass
 
 
-def configured(app=None):
-    config = (app or current_app).config
-    return bool(config["RFCTF_SQS_SEND_URL"] and config["RFCTF_SQS_RECEIVE_URL"])
+def configured():
+    return all(settings.get(name) for name in settings.QUEUES)
 
 
 def sqs():
@@ -56,7 +57,7 @@ def sqs():
     if client is None:
         client = boto3.client(
             "sqs",
-            region_name=current_app.config["RFCTF_AWS_REGION"],
+            region_name=current_app.config["AWS_REGION"],
             config=BotoConfig(
                 connect_timeout=5, read_timeout=30, retries={"max_attempts": 3}
             ),
@@ -66,6 +67,8 @@ def sqs():
 
 
 def _send(action, vm, **extra):
+    if not configured():
+        raise VmError("The VM queues aren't set.")
     body = {
         "transaction-id": vm.transaction_id,
         "hostname": vm.hostname,
@@ -75,7 +78,7 @@ def _send(action, vm, **extra):
     }
     try:
         sqs().send_message(
-            QueueUrl=current_app.config["RFCTF_SQS_SEND_URL"],
+            QueueUrl=settings.get(settings.SEND_QUEUE),
             MessageGroupId=str(uuid.uuid4()),
             MessageDeduplicationId=str(uuid.uuid4()),
             MessageBody=json.dumps(body),
@@ -104,7 +107,20 @@ def get(user_id):
     return VirtualMachine.query.filter_by(user_id=user_id).first()
 
 
+def _new_expiry(now):
+    """When a VM created now has to delete itself, or None for never."""
+    end = int(get_config("end") or 0)
+    if not end:
+        return None
+    hours = float(settings.get(settings.REAP_HOURS))
+    expiry = datetime.datetime.utcfromtimestamp(end + int(hours * 3600))
+    # Between events the last game's end says nothing about this VM
+    return expiry if expiry > now else None
+
+
 def start(user_id):
+    if settings.problems():
+        raise VmError("VMs aren't set up yet. Please tell the staff.")
     hostname = _new_hostname()
     private_key, public_key = _new_keypair(hostname)
     vm = VirtualMachine(
@@ -114,6 +130,7 @@ def start(user_id):
         state=PROVISIONING,
         private_key=private_key,
         public_key=public_key,
+        expires_at=_new_expiry(datetime.datetime.utcnow()),
     )
     # Saved before asking AWS: the primary key is what keeps two clicks at
     # once from starting two VMs
@@ -124,7 +141,20 @@ def start(user_id):
         db.session.rollback()
         raise VmError("This user already has a VM.") from error
     try:
-        _send("create-host", vm, sshpubkey=public_key)
+        _send(
+            "create-host",
+            vm,
+            **{
+                "sshpubkey": public_key,
+                "ssh-import-ids": settings.split_ids(settings.get(settings.SSH_IMPORT_IDS)),
+                "image-id": settings.get(settings.IMAGE_ID),
+                "instance-type": settings.get(settings.INSTANCE_TYPE),
+                "domain-name": settings.get(settings.DOMAIN),
+                "hosted-zone": settings.get(settings.HOSTED_ZONE),
+                "response-queue": settings.get(settings.REPLY_QUEUE),
+                "self-destruct-at": vm.expires_at and calendar.timegm(vm.expires_at.timetuple()),
+            },
+        )
     except VmError:
         db.session.delete(vm)
         db.session.commit()
@@ -161,12 +191,8 @@ def destroy(user_id):
 
 def destroy_all():
     """Returns how many were destroyed and how many couldn't be."""
-    return _destroy_each(VirtualMachine.query)
-
-
-def _destroy_each(query):
     done = failed = 0
-    for (user_id,) in query.with_entities(VirtualMachine.user_id).all():
+    for (user_id,) in VirtualMachine.query.with_entities(VirtualMachine.user_id).all():
         try:
             destroy(user_id)
             done += 1
@@ -176,36 +202,23 @@ def _destroy_each(query):
 
 
 def handle_reply(body):
-    """Applies a reply from AWS. Returns the VM, or None if it's gone."""
+    """Applies what a VM reported. Returns the VM, or None if it's gone."""
     fields = [field.strip() for field in body.split(",")]
-    if len(fields) < 3 or fields[2] != "working" or not FQDN.fullmatch(fields[1]):
+    if len(fields) < 3 or fields[2] not in ("working", "self-destruct") or not FQDN.fullmatch(fields[1]):
         raise BadReply(body)
     vm = VirtualMachine.query.filter_by(transaction_id=fields[0]).first()
     if vm is None:
-        # Destroyed before it was ready
+        # Destroyed already
         log.info("reply for unknown transaction %s", fields[0])
+        return None
+    if fields[2] == "self-destruct":
+        db.session.delete(vm)
+        db.session.commit()
+        log.info("%s of user %s deleted itself", fields[1], vm.user_id)
         return None
     vm.fqdn = fields[1]
     vm.state = READY
+    vm.boots = VirtualMachine.boots + 1
     db.session.commit()
     log.info("%s is ready for user %s", vm.fqdn, vm.user_id)
     return vm
-
-
-def reap(now=None):
-    """Destroys what is left some hours after the game's end."""
-    end = int(get_config("end") or 0)
-    now = now or datetime.datetime.utcnow()
-    if not end:
-        return 0, 0
-    end = datetime.datetime.utcfromtimestamp(end)
-    if now < end + datetime.timedelta(hours=current_app.config["RFCTF_VM_REAP_HOURS"]):
-        return 0, 0
-    # Between events the end time is long past; a VM an admin starts then
-    # belongs to the next event
-    done, failed = _destroy_each(
-        VirtualMachine.query.filter(VirtualMachine.requested_at < end)
-    )
-    if done or failed:
-        log.info("game over: destroyed %s VMs, %s failed", done, failed)
-    return done, failed

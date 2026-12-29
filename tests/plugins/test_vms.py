@@ -206,11 +206,15 @@ def test_banned_players_cannot_start(aws, game, client):
     assert aws.requests() == []
 
 
-def test_everything_is_gone_when_no_queues_are_configured(app, game, player, admin):
-    app.config["RFCTF_SQS_SEND_URL"] = None
+@pytest.mark.parametrize("queue", ("rfctf_vm_request_queue", "rfctf_vm_reply_queue"))
+def test_players_see_nothing_when_a_queue_is_not_set(app, aws, game, player, admin, queue):
+    set_config(queue, None)
     assert player.get("/my-vm").status_code == 404
     assert player.post("/my-vm/start").status_code == 404
-    assert admin.get("/admin/vms").status_code == 404
+    assert "/my-vm" not in player.get("/scoreboard").text
+    assert "queue is not set." in admin.get("/admin/vms").text
+    admin.post("/admin/vms/start", user="player")
+    assert VirtualMachine.query.count() == 0
 
 
 # --- The life of a VM ------------------------------------------------------
@@ -224,8 +228,21 @@ def test_lifecycle_and_message_formats(aws, game, player):
         "hostname",
         "action",
         "sshpubkey",
+        "ssh-import-ids",
+        "image-id",
+        "instance-type",
+        "domain-name",
+        "hosted-zone",
+        "response-queue",
+        "self-destruct-at",
         "scoreboard-uid",
     ]
+    assert create["ssh-import-ids"] == ["gh:one", "gh:two-"]
+    assert create["image-id"] == "ami-0123456789abcdef0"
+    assert create["instance-type"] == "t3.large"
+    assert create["domain-name"] == "contestant.test"
+    assert create["hosted-zone"] == "Z0123456789"
+    assert create["response-queue"] == aws.replies_url
     assert UUID.fullmatch(create["transaction-id"])
     assert re.fullmatch(r"[a-z]+-[a-z]+", create["hostname"])
     assert create["action"] == "create-host"
@@ -328,13 +345,13 @@ def test_destroy_while_it_is_being_created(aws, game, player):
 def test_nothing_changes_when_aws_fails(app, aws, game, player, action):
     if action != "start":
         ready_vm(aws, player.user_id)
-    app.config["RFCTF_SQS_SEND_URL"] = "http://127.0.0.1:5000/123456789012/missing.fifo"
+    set_config("rfctf_vm_request_queue", "http://127.0.0.1:5000/123456789012/missing.fifo")
     assert player.post(f"/my-vm/{action}").status_code == 302
     assert "try again" in player.get("/my-vm").text
     vm = vm_of(player.user_id)
     assert vm is None if action == "start" else vm.ready
 
-    app.config["RFCTF_SQS_SEND_URL"] = aws.requests_url
+    set_config("rfctf_vm_request_queue", aws.requests_url)
     player.post(f"/my-vm/{action}")
     assert len(aws.requests()) == 1
 
@@ -383,7 +400,6 @@ def test_good_replies_are_handled_next_to_bad_ones(aws, game):
 
 def test_vm_started_while_the_poller_waits(app, aws, game):
     user_id = make_user("late")
-    service.reap()
     assert VirtualMachine.query.count() == 0  # the poller's view from before
 
     def start_and_answer():
@@ -433,61 +449,78 @@ def test_admin_destroys_all(aws, game, admin):
     assert VirtualMachine.query.count() == 0
 
 
-# --- Cleaning up after the game --------------------------------------------
+# --- After the game --------------------------------------------------------
 
 
-def started_at(user_id, when):
-    service.start(user_id)
-    service.get(user_id).requested_at = when
-    db.session.commit()
+def epoch(when):
+    return int(when.replace(tzinfo=datetime.timezone.utc).timestamp())
 
 
-def test_reaped_24_hours_after_the_end(aws, game):
-    end = datetime.datetime(2026, 8, 9, 18)
-    set_config("end", int(end.replace(tzinfo=datetime.timezone.utc).timestamp()))
-    during, between = make_user("during"), make_user("between")
-    started_at(during, end - datetime.timedelta(hours=2))
-    started_at(between, end + datetime.timedelta(hours=2))
-    aws.requests()
+@pytest.mark.parametrize("hours, seconds", ((None, 24 * HOUR), ("2", 2 * HOUR), ("1.5", 5400), ("0", 0)))
+def test_a_vm_is_told_when_to_delete_itself(aws, game, player, admin, hours, seconds):
+    end = int(time.time()) + HOUR
+    set_config("end", end)
+    set_config("rfctf_vm_reap_hours", hours)
+    player.post("/my-vm/start")
+    (create,) = aws.requests()
+    assert create["self-destruct-at"] == end + seconds
+    assert epoch(vm_of(player.user_id).expires_at) == end + seconds
+    shown = datetime.datetime.utcfromtimestamp(end + seconds)
+    assert shown.strftime("will be deleted at %H:%M UTC on %B %-d, %Y") in player.get("/my-vm").text
+    page = admin.get("/admin/vms").text
+    assert shown.strftime("%Y-%m-%d %H:%M") in page and "overdue" not in page
 
-    for hours in (-1, 0, 23.99):
-        assert service.reap(end + datetime.timedelta(hours=hours)) == (0, 0)
-    assert VirtualMachine.query.count() == 2
-
-    assert service.reap(end + datetime.timedelta(hours=24)) == (1, 0)
-    assert [r["scoreboard-uid"] for r in aws.requests()] == [str(during)]
-    # One an admin started since then belongs to the next event
-    assert vm_of(between)
-    assert service.reap(end + datetime.timedelta(days=60)) == (0, 0)
-
-    # and goes when that one is over
-    next_end = end + datetime.timedelta(days=90)
-    set_config("end", int(next_end.replace(tzinfo=datetime.timezone.utc).timestamp()))
-    assert service.reap(next_end + datetime.timedelta(hours=25)) == (1, 0)
+    # It can't be told again
+    set_config("end", end + 5 * HOUR)
+    player.post("/my-vm/restart")
+    assert epoch(vm_of(player.user_id).expires_at) == end + seconds
 
 
-def test_reaping_retries_after_a_failure(app, aws, game):
-    now = datetime.datetime.utcnow()
-    set_config("end", int(time.time()) - 25 * HOUR)
-    started_at(make_user("left"), now - datetime.timedelta(hours=30))
-    aws.requests()
-    app.config["RFCTF_SQS_SEND_URL"] = "http://127.0.0.1:5000/123456789012/missing.fifo"
-    assert service.reap() == (0, 1)
-    app.config["RFCTF_SQS_SEND_URL"] = aws.requests_url
-    assert service.reap() == (1, 0)
+@pytest.mark.parametrize("end", (None, -25 * HOUR))
+def test_without_a_game_a_vm_never_deletes_itself(aws, app, player, admin, end):
+    set_config("end", end and int(time.time()) + end)
+    admin.post("/admin/vms/start", user="player")
+    (create,) = aws.requests()
+    assert create["self-destruct-at"] is None
+    assert vm_of(player.user_id).expires_at is None
+    assert "never" in admin.get("/admin/vms").text
+    assert "vm-expiry" not in player.get("/my-vm").text
 
 
-def test_never_reaped_without_an_end_time(aws, app):
-    set_config("end", None)
-    service.start(make_user("early"))
-    assert service.reap(datetime.datetime(2099, 1, 1)) == (0, 0)
+def test_just_after_the_game_its_end_still_counts(aws, app):
+    end = int(time.time()) - HOUR
+    set_config("end", end)
+    service.start(make_user("late"))
+    assert aws.requests()[0]["self-destruct-at"] == end + 24 * HOUR
 
 
-def test_the_delay_can_be_changed(app, aws, game):
-    set_config("end", int(time.time()) - 2 * HOUR)
-    started_at(make_user("left"), datetime.datetime.utcnow() - datetime.timedelta(hours=3))
-    app.config["RFCTF_VM_REAP_HOURS"] = 1
-    try:
-        assert service.reap() == (1, 0)
-    finally:
-        app.config["RFCTF_VM_REAP_HOURS"] = 24
+def test_a_vm_that_deleted_itself_is_forgotten(aws, game, player, admin):
+    other = make_user("other")
+    ready_vm(aws, other)
+    player.post("/my-vm/start")
+    (create,) = aws.requests()
+    fqdn = aws.answer(create)
+    gone = f"{create['transaction-id']},{fqdn},self-destruct,192.0.2.1,us-east-1a,i-0123"
+    aws.reply(gone)
+    aws.reply(gone)
+    aws.answer(create)  # late
+    while poll_once(wait=0):
+        pass
+    assert aws.replies_left() == 0
+    assert vm_of(player.user_id) is None
+    assert vm_of(other).ready
+    # Nobody has to destroy it, and there can be a new one
+    assert aws.requests() == []
+    player.post("/my-vm/start")
+    assert len(aws.requests()) == 1
+
+
+def test_a_vm_that_should_be_gone_is_pointed_out(aws, game, player, admin):
+    ready_vm(aws, player.user_id)
+    for minutes, overdue in ((5, False), (20, True)):
+        vm_of(player.user_id).expires_at = datetime.datetime.utcnow() - datetime.timedelta(minutes=minutes)
+        db.session.commit()
+        assert (">overdue<" in admin.get("/admin/vms").text) == overdue
+    poll_once(wait=0)
+    assert vm_of(player.user_id)
+    assert aws.requests() == []

@@ -52,6 +52,9 @@
         <script>setTimeout(() => window.location.reload(), 30000);</script>
       {% endif %}
 
+      {% if vm.expires_at %}
+        <p id="vm-expiry">Your VM and everything on it will be deleted at {{ vm.expires_at.strftime("%H:%M UTC on %B %-d, %Y") }}.</p>
+      {% endif %}
       {% if may_play and vm.state != "provisioning" %}
         {{ action_button("restart", "Restart my VM", "btn-secondary") }}
       {% endif %}

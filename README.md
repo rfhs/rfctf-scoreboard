@@ -42,9 +42,9 @@ It listens on `127.0.0.1:8000` and keeps its data in `/srv/rfctf-scoreboard`; th
 | See the address, download the key | their own | no | anyone's |
 | Destroy | their own | their own | anyone's, or all |
 
-Players need a verified email address. 24 hours after the game's end time, every VM requested before that time is destroyed; ones an admin started since then are kept.
+Players need a verified email address. A VM deletes itself 24 hours after the game's end, as that was set when the VM was created. One that an admin starts between events runs until it is destroyed.
 
-The feature is off until both queue URLs are set. The scoreboard sends JSON to one SQS FIFO queue and reads comma-separated replies from the other; [`service.py`](plugins/rfctf_vms/service.py) has both formats.
+Set it up on Admin Panel → VMs; only the AWS region and keys are in `scoreboard.env`. It is off until both queues are set. [docs/contestant-vms.md](docs/contestant-vms.md) explains the settings, how the scoreboard, AWS and [rfctf-container](https://github.com/rfhs/rfctf-container) work together, and what to check when a VM never becomes ready.
 
 ## Build and test it
 

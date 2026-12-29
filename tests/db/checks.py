@@ -113,7 +113,7 @@ def check_data(before, after):
                 assert loose(value) == loose(new[row_key][column]), f"{table} {row_key} {column}"
 
 
-def check_works(board, vms=False):
+def check_works(board, vm_settings=None):
     """The game can go on: people from before log in, solve and use VMs."""
     admin = Browser(board.url, "admin", "admin-password")
     player = Browser(board.url, "blue-2", "player-password")
@@ -140,7 +140,9 @@ def check_works(board, vms=False):
     assert admin.api("DELETE", f"/submissions/{solve['id']}").status_code == 200
     assert dict(board.standings()) == before
 
-    if vms:
+    if vm_settings:
+        # The poller is running already and has to notice
+        assert "Settings saved." in admin.post("/admin/vms/settings", **vm_settings).text
         assert player.post("/my-vm/start").status_code == 200
         deadline = time.monotonic() + 40
         while "ssh -i RFCTF_Key" not in (page := player.get("/my-vm").text):

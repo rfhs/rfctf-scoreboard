@@ -1,6 +1,6 @@
 # Tests
 
-`tests/run` runs everything against `rfctf-scoreboard:latest`, exactly as CI does. It needs Docker and Python 3, and Chrome or `$(tests/venv) -m playwright install chromium` for the browser suite. `tests/run db browser` runs only those suites; `SUITE_ARGS="-k reaped" tests/run plugins` passes arguments to pytest.
+`tests/run` runs everything against `rfctf-scoreboard:latest`, exactly as CI does. It needs Docker and Python 3, and Chrome or `$(tests/venv) -m playwright install chromium` for the browser suite. `tests/run db browser` runs only those suites; `SUITE_ARGS="-k deleted" tests/run plugins` passes arguments to pytest.
 
 | Suite | What it checks |
 |---|---|

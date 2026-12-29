@@ -41,7 +41,7 @@ plant admin-pages-open ${vms}/routes.py 's/^@admins_only$/@authed_only/' test_on
 pids+=($!)
 plant key-outside-the-game ${vms}/routes.py '/def my_vm_key/,/return/s/if not may_play\(\)/if False/' test_player_sees_access_details_only_during_the_game &
 pids+=($!)
-plant reaps-the-next-event ${vms}/service.py 's/VirtualMachine.query.filter\(VirtualMachine.requested_at < end\)/VirtualMachine.query/' test_reaped_24_hours_after_the_end &
+plant ends-with-the-last-game ${vms}/service.py 's/return expiry if expiry > now else None/return expiry/' test_without_a_game_a_vm_never_deletes_itself \&
 pids+=($!)
 plant changed-message-format ${vms}/service.py 's/"scoreboard-uid": str\(vm.user_id\)/"scoreboard-uid": vm.user_id/' test_lifecycle_and_message_formats &
 pids+=($!)
@@ -52,6 +52,8 @@ pids+=($!)
 plant discord-in-the-request ctfd-discord-webhook-plugin/webhook.py 's/threading.Thread\(target=post, daemon=True\).start\(\)/post()/' test_trouble_at_discord_does_not_touch_the_solve &
 pids+=($!)
 plant reset-open ${reset}/routes.py 's/^@admins_only$/@authed_only/;s/import admins_only/import admins_only, authed_only/' test_only_admins_can_reset &
+pids+=($!)
+plant queues-never-locked ${vms}/settings.py 's/if queues_locked and/if False and/' test_the_queues_are_locked_while_there_are_vms &
 pids+=($!)
 failed=0
 for pid in "${pids[@]}"; do wait "${pid}" || failed=1; done

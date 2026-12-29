@@ -3,7 +3,7 @@
 #
 #   tests/run                 lint, then every suite at the same time
 #   tests/run <suite>...      only these: lint plugins bugs db browser script
-#   SUITE_ARGS="-k reaped"    extra pytest arguments
+#   SUITE_ARGS="-k deleted"   extra pytest arguments
 #
 # Environment:
 #   IMAGE             the image under test (default: rfctf-scoreboard:latest)

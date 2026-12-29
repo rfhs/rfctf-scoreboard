@@ -7,7 +7,7 @@ import shutil
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from scoreboard import IMAGE, Scoreboard
+from scoreboard import IMAGE, Browser, Scoreboard
 
 CHROME = shutil.which("google-chrome-stable") or shutil.which("google-chrome")
 
@@ -16,8 +16,10 @@ CHROME = shutil.which("google-chrome-stable") or shutil.which("google-chrome")
 def site(aws):
     board = Scoreboard()
     try:
-        board.run(IMAGE, *aws)
+        board.run(IMAGE, *aws.options)
         board.seed()
+        page = Browser(board.url, "admin", "admin-password").post("/admin/vms/settings", **aws.settings)
+        assert "Settings saved." in page.text
         yield board
     finally:
         board.remove()
@@ -152,6 +154,41 @@ def test_admins_vms(login):
     expect(row).to_be_visible()
     row.get_by_role("button", name="Destroy").click()
     expect(page.locator("#vms tr", has_text="teamless")).to_have_count(0)
+    assert page.errors == []
+
+
+def test_admin_changes_the_vm_settings(login):
+    page = login("admin", "admin-password")
+    page.goto("/admin/vms")
+    domain = page.get_by_label("Domain")
+    expect(domain).to_have_value("contestant.test")
+    domain.fill("not a domain")
+    page.click("#vm-save")
+    expect(page.locator(".alert-danger").first).to_contain_text("Domain should look like")
+    domain.fill("changed.test")
+    page.get_by_label("SSH keys to import").fill("gh:one\nlp:two")
+    page.click("#vm-save")
+    expect(page.locator(".alert-info")).to_contain_text("Settings saved.")
+    expect(page.get_by_label("SSH keys to import")).to_have_value("gh:one\nlp:two")
+
+    page.fill("input[name=user]", "teamless")
+    page.click("#vm-start")
+    row = page.locator("#vms tr", has_text="teamless")
+    for _ in range(30):
+        if "ready" in row.inner_text():
+            break
+        page.wait_for_timeout(500)
+        page.reload()
+    expect(row).to_contain_text(".changed.test")
+    expect(row.locator(".vm-boots")).to_have_text("1")
+    expect(row.locator(".vm-expiry")).to_have_text(re.compile(r"^\s*(never|20\d\d-\d\d-\d\d \d\d:\d\d)\s*$"))
+    if os.environ.get("SCREENSHOTS"):
+        page.screenshot(path=f"{os.environ['SCREENSHOTS']}/vm-settings.png", full_page=True)
+    row.get_by_role("button", name="Destroy").click()
+    expect(row).to_have_count(0)
+    domain.fill("contestant.test")
+    page.click("#vm-save")
+    expect(domain).to_have_value("contestant.test")
     assert page.errors == []
 
 

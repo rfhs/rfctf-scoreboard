@@ -240,6 +240,8 @@ ratings
 
 rfctf_vms
   collation utf8mb4_general_ci
+  column boots int(11) not null default 0
+  column expires_at datetime(6) null default NULL
   column fqdn varchar(255) null default NULL utf8mb4_general_ci
   column hostname varchar(64) not null default None utf8mb4_general_ci
   column private_key text not null default None utf8mb4_general_ci
