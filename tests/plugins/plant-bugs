@@ -41,7 +41,7 @@ plant admin-pages-open ${vms}/routes.py 's/^@admins_only$/@authed_only/' test_on
 pids+=($!)
 plant key-outside-the-game ${vms}/routes.py '/def my_vm_key/,/return/s/if not may_play\(\)/if False/' test_player_sees_access_details_only_during_the_game &
 pids+=($!)
-plant ends-with-the-last-game ${vms}/service.py 's/return expiry if expiry > now else None/return expiry/' test_without_a_game_a_vm_never_deletes_itself \&
+plant ends-with-the-last-game ${vms}/service.py 's/return expiry if expiry > now else None/return expiry/' test_without_a_game_a_vm_never_deletes_itself &
 pids+=($!)
 plant changed-message-format ${vms}/service.py 's/"scoreboard-uid": str\(vm.user_id\)/"scoreboard-uid": vm.user_id/' test_lifecycle_and_message_formats &
 pids+=($!)
@@ -54,6 +54,14 @@ pids+=($!)
 plant reset-open ${reset}/routes.py 's/^@admins_only$/@authed_only/;s/import admins_only/import admins_only, authed_only/' test_only_admins_can_reset &
 pids+=($!)
 plant queues-never-locked ${vms}/settings.py 's/if queues_locked and/if False and/' test_the_queues_are_locked_while_there_are_vms &
+pids+=($!)
+plant any-reply-name ${vms}/service.py 's/if vm.fqdn and fields.*/if False:/' test_a_vm_can_only_report_under_its_own_name &
+pids+=($!)
+plant admin-key-open ${vms}/routes.py '/key"\)$/,/^def admin_key/s/^@admins_only$/@authed_only/' test_every_route &
+pids+=($!)
+plant any-users-key ${vms}/routes.py '/def my_vm_key/,/key_download/s/get_current_user\(\).id/request.args.get("user_id") or get_current_user().id/' test_every_route &
+pids+=($!)
+plant names-as-written ctfd-discord-webhook-plugin/webhook.py 's/^sanitize = .*/sanitize = lambda m: m/' test_names_cannot_carry_links &
 pids+=($!)
 failed=0
 for pid in "${pids[@]}"; do wait "${pid}" || failed=1; done

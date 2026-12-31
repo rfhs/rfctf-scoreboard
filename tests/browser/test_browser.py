@@ -135,6 +135,9 @@ def test_players_vm(login):
         page.reload()
     expect(page.locator("#vm-status")).to_contain_text("is ready")
     expect(page.locator("table")).to_contain_text("-p 2204")
+    expect(page.locator("#vm-password")).to_have_text(re.compile("^[a-z]+(-[a-z]+){2}$"))
+    if os.environ.get("SCREENSHOTS"):
+        page.screenshot(path=f"{os.environ['SCREENSHOTS']}/my-vm.png")
     with page.expect_download() as download:
         page.click("#vm-key")
     assert download.value.suggested_filename == "RFCTF_Key"
@@ -143,6 +146,48 @@ def test_players_vm(login):
     page.click("#vm-destroy")
     expect(page.locator("#vm-status")).to_contain_text("don't have a VM")
     assert page.errors == []
+
+
+HOSTILE = "<img src=x onerror=hacked()>{{7*191}}"
+
+
+def test_hostile_names_are_only_text(login, site):
+    """What players choose, on the pages where admins and others see it."""
+    admin = Browser(site.url, "admin", "admin-password")
+    user = admin.api("POST", "/users", {
+        "name": HOSTILE, "email": "hostile@example.com", "password": "player-password", "verified": True,
+        "affiliation": HOSTILE, "website": "https://example.com/\"onmouseover=hacked()",
+    }).json()["data"]
+    team = admin.api("POST", "/teams", {
+        "name": f"T{HOSTILE}", "email": "t@example.com", "password": "password", "affiliation": HOSTILE,
+    }).json()["data"]
+    assert admin.api("POST", f"/teams/{team['id']}/members", {"user_id": user["id"]}).ok
+    award = admin.api("POST", "/awards", {"user_id": user["id"], "team_id": team["id"], "name": "x", "value": 1, "category": "x"})
+    assert award.ok, award.text
+    hostile = Browser(site.url, HOSTILE, "player-password")
+    challenge = hostile.api("GET", "/challenges").json()["data"][0]["id"]
+    hostile.api("POST", "/challenges/attempt", {"challenge_id": challenge, "submission": HOSTILE})
+    assert hostile.post("/my-vm/start").ok
+
+    page = login("admin", "admin-password")
+    seen = 0
+    try:
+        for path in (
+            "/admin/vms", "/admin/users", f"/admin/users/{user['id']}", "/admin/teams", f"/admin/teams/{team['id']}",
+            "/admin/submissions", "/admin/submissions/incorrect", "/admin/scoreboard", "/admin/statistics",
+            f"/admin/challenges/{challenge}", "/scoreboard", "/users", f"/users/{user['id']}", "/teams", f"/teams/{team['id']}",
+        ):
+            page.goto(path)
+            page.wait_for_timeout(700)  # for what scripts add
+            assert page.locator("img[src='x']").count() == 0, path
+            assert "1337" not in page.inner_text("body"), path
+            assert page.locator("[onmouseover]").count() == 0, path
+            seen += HOSTILE in page.inner_text("body")
+        assert seen >= 9
+    finally:
+        hostile.post("/my-vm/destroy")
+        admin.api("DELETE", f"/teams/{team['id']}")
+        admin.api("DELETE", f"/users/{user['id']}")
 
 
 def test_admins_vms(login):

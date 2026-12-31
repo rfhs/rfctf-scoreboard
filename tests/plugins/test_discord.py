@@ -59,7 +59,7 @@ def test_hidden_teams_do_not_count(discord, challenge, client):
         db.session.commit()
         assert status(client(user_id).solve(challenge)) == "correct"
         discord.wait(len(discord.messages) + 1, timeout=1)
-    assert discord.messages[-1] == "red|red-player|1st|chal"
+    assert discord.messages[-1] == r"red|red\-player|1st|chal"
 
 
 def test_published_challenges_are_announced(discord, admin):
@@ -68,6 +68,23 @@ def test_published_challenges_are_announced(discord, admin):
     assert discord.messages == []
     admin.api("PATCH", f"/challenges/{challenge_id}", {"state": "visible"})
     assert discord.wait(1) == ["Challenge new has been published!"]
+
+
+def test_names_cannot_carry_links_or_formatting(discord, challenge, client):
+    client(make_user("[free flags](https://example.com) @here")).solve(challenge)
+    client(make_user("\\[x](y)")).solve(challenge)
+    assert discord.wait(2) == [
+        r"|\[free flags\]\(https\:\/\/example\.com\) \@here|1st|chal",
+        r"|\\\[x\]\(y\)|2nd|chal",
+    ]
+
+
+def test_players_cannot_find_out_which_challenges_are_hidden(discord, admin, player, client):
+    hidden = make_challenge(admin, state="hidden")
+    for browser in (player, client()):
+        answers = [browser.api("PATCH", f"/challenges/{i}", {"state": "visible"}) for i in (hidden, hidden + 1000)]
+        assert [a.status_code for a in answers] == [403, 403]
+        assert answers[0].data == answers[1].data
 
 
 @pytest.mark.parametrize("trouble", ("hang", "error", "refused"))

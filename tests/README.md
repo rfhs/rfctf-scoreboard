@@ -5,10 +5,10 @@
 | Suite | What it checks |
 |---|---|
 | `lint` | shellcheck, hadolint, actionlint, and a scan for secrets |
-| `plugins` | Every plugin function through the web, inside the image, on its MariaDB and Redis. AWS is a [moto](https://github.com/getmoto/moto) server and Discord a small fake. Also runs the first blood plugin's own tests |
+| `plugins` | Every plugin function through the web, inside the image, on its MariaDB and Redis. AWS is a [moto](https://github.com/getmoto/moto) server and Discord a small fake. Also tries every route, CTFd's included, as somebody who shouldn't get in. Also runs the first blood plugin's own tests |
 | `bugs` | The `plugins` suite itself: plants known bugs and expects it to notice |
 | `db` | Fresh installs, upgrades and imports all end with the same schema, all data and a working game. Interrupted upgrades, failed backups, downgrades, killed services and broken imports lose nothing |
-| `browser` | Submitting flags, the VM pages, editing bonuses and the countdown in Chrome |
+| `browser` | Submitting flags, the VM pages, editing bonuses, the countdown, and hostile names on the admin pages in Chrome |
 | `script` | `run-scoreboard`: start, rehearse, upgrade, go back |
 
 ## By hand
