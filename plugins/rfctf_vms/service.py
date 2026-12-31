@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import re
+import secrets
 import uuid
 
 import boto3
@@ -96,6 +97,10 @@ def _new_hostname():
     return f"{first}-{second}"
 
 
+def _new_password():
+    return "-".join(secrets.choice(WORDS) for _ in range(3))
+
+
 def _new_keypair(hostname):
     key = Ed25519PrivateKey.generate()
     private = key.private_bytes(Encoding.PEM, PrivateFormat.OpenSSH, NoEncryption())
@@ -127,9 +132,11 @@ def start(user_id):
         user_id=user_id,
         transaction_id=str(uuid.uuid4()),
         hostname=hostname,
+        fqdn=f"{hostname}.{settings.get(settings.DOMAIN)}",
         state=PROVISIONING,
         private_key=private_key,
         public_key=public_key,
+        desktop_password=_new_password(),
         expires_at=_new_expiry(datetime.datetime.utcnow()),
     )
     # Saved before asking AWS: the primary key is what keeps two clicks at
@@ -146,6 +153,7 @@ def start(user_id):
             vm,
             **{
                 "sshpubkey": public_key,
+                "desktop-password": vm.desktop_password,
                 "ssh-import-ids": settings.split_ids(settings.get(settings.SSH_IMPORT_IDS)),
                 "image-id": settings.get(settings.IMAGE_ID),
                 "instance-type": settings.get(settings.INSTANCE_TYPE),
@@ -211,6 +219,10 @@ def handle_reply(body):
         # Destroyed already
         log.info("reply for unknown transaction %s", fields[0])
         return None
+    # Players get this name as a link, and a reply is only as trustworthy as
+    # every VM that may write to the queue
+    if vm.fqdn and fields[1].lower() != vm.fqdn.lower():
+        raise BadReply(body)
     if fields[2] == "self-destruct":
         db.session.delete(vm)
         db.session.commit()

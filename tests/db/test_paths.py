@@ -50,6 +50,8 @@ def test_upgrade(board, image, aws, old):
     if "boots" not in before["rfctf_vms"][0]:
         assert {vm["hostname"]: vm["boots"] for vm in after["data"]["rfctf_vms"]} == {"alpha-bravo": 1, "mike-november": 0}
         assert {vm["expires_at"] for vm in after["data"]["rfctf_vms"]} == {None}
+    if "desktop_password" not in before["rfctf_vms"][0]:
+        assert {vm["desktop_password"] for vm in after["data"]["rfctf_vms"]} == {None}
     check_works(board, vm_settings=aws.settings)
 
 

@@ -82,7 +82,8 @@ def test_player_destroys_own_vm_any_time(aws, game, player, phase):
 def test_player_sees_access_details_only_during_the_game(aws, game, player, phase):
     ready_vm(aws, player.user_id)
     vm = vm_of(player.user_id)
-    fqdn, key = vm.fqdn, vm.private_key
+    fqdn, key, password = vm.fqdn, vm.private_key, vm.desktop_password
+    assert re.fullmatch("[a-z]+(-[a-z]+){2}", password)
     game(phase)
     page = player.get("/my-vm")
     download = player.get("/my-vm/key")
@@ -90,11 +91,12 @@ def test_player_sees_access_details_only_during_the_game(aws, game, player, phas
     if phase == "during":
         for port in (2201, 2202, 2203, 2204):
             assert f"ssh -i RFCTF_Key root@{fqdn} -p {port}" in page.text
+        assert password in page.text
         assert download.status_code == 200
         assert download.text == key.rstrip("\n") + "\n"
         assert "RFCTF_Key" in download.headers["Content-Disposition"]
     else:
-        assert fqdn not in page.text
+        assert fqdn not in page.text and password not in page.text
         assert download.status_code == 403
         assert "PRIVATE KEY" not in download.text
 
@@ -228,6 +230,7 @@ def test_lifecycle_and_message_formats(aws, game, player):
         "hostname",
         "action",
         "sshpubkey",
+        "desktop-password",
         "ssh-import-ids",
         "image-id",
         "instance-type",
@@ -284,6 +287,7 @@ def test_lifecycle_and_message_formats(aws, game, player):
     (again,) = aws.requests()
     assert again["transaction-id"] != create["transaction-id"]
     assert again["sshpubkey"] != create["sshpubkey"]
+    assert again["desktop-password"] != create["desktop-password"]
 
 
 def test_starting_twice_gives_one_vm(aws, game, player):
@@ -354,6 +358,31 @@ def test_nothing_changes_when_aws_fails(app, aws, game, player, action):
     set_config("rfctf_vm_request_queue", aws.requests_url)
     player.post(f"/my-vm/{action}")
     assert len(aws.requests()) == 1
+
+
+@pytest.mark.parametrize("what", ("working", "self-destruct"))
+def test_a_vm_can_only_report_under_its_own_name(aws, game, player, what):
+    service.start(player.user_id)
+    (create,) = aws.requests()
+    name = f"{create['hostname']}.contestant.test"
+    for wrong in ("elsewhere.test", f"{name}.elsewhere.test", f"{create['hostname']}.elsewhere.test"):
+        with pytest.raises(service.BadReply):
+            service.handle_reply(f"{create['transaction-id']},{wrong},{what},192.0.2.1,us-east-1a,i-0123")
+        assert vm_of(player.user_id).state == "provisioning"
+        assert wrong not in player.get("/my-vm").text
+    service.handle_reply(f"{create['transaction-id']},{name.upper()},{what},192.0.2.1,us-east-1a,i-0123")
+    vm = vm_of(player.user_id)
+    assert vm is None if what == "self-destruct" else vm.ready
+
+
+def test_a_vm_from_before_names_were_saved_can_report(aws, game, player):
+    service.start(player.user_id)
+    vm_of(player.user_id).fqdn = None
+    db.session.commit()
+    aws.answer(aws.requests()[0])
+    poll_once(wait=0)
+    assert vm_of(player.user_id).ready
+    assert "contestant.test" in player.get("/my-vm").text
 
 
 @pytest.mark.parametrize(

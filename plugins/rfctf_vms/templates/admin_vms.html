@@ -45,7 +45,10 @@
 					deleted user {{ vm.user_id }}
 					{% endif %}
 				</td>
-				<td>{% if vm.fqdn %}<a href="https://{{ vm.fqdn }}" target="_blank" rel="noopener noreferrer">{{ vm.fqdn }}</a>{% else %}{{ vm.hostname }}{% endif %}</td>
+				<td>
+					{% if vm.fqdn and vm.state != "provisioning" %}<a href="https://{{ vm.fqdn }}" target="_blank" rel="noopener noreferrer">{{ vm.fqdn }}</a>{% else %}{{ vm.hostname }}{% endif %}
+					{% if vm.desktop_password %}<small class="d-block text-muted" title="User name and password for the graphical desktops">player / <code class="vm-password">{{ vm.desktop_password }}</code></small>{% endif %}
+				</td>
 				<td>{{ vm.state }}</td>
 				<td class="vm-boots">{{ vm.boots }}</td>
 				<td class="text-nowrap">{{ vm.requested_at.strftime("%Y-%m-%d %H:%M") }}</td>

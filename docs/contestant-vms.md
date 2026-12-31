@@ -23,12 +23,12 @@ player ──> scoreboard ──request queue──> Lambda ──creates──>
 ```
 
 1. The scoreboard makes up a host name and an SSH key pair, saves the VM as `provisioning`, and puts a `create-host` message in the request queue.
-2. SQS hands the message to the Lambda, which creates an EC2 instance from it. The Lambda **never answers**. It leaves the VM what it needs to answer itself, in `/etc/rfctf-contestant`: the reply queue, its full name and its transaction ID. It also leaves the script with which the VM [deletes itself](#after-the-game), and has cloud-init write the SSH keys for the containers to `/var/cache/rfhs-rfctf/key/authorized_keys`: the player's, then those of the accounts under "SSH keys to import".
+2. SQS hands the message to the Lambda, which creates an EC2 instance from it. The Lambda **never answers**. It leaves the VM what it needs in `/etc/rfctf-contestant`: the reply queue, its full name, its transaction ID and the password for its desktops. It also leaves the script with which the VM [deletes itself](#after-the-game), and has cloud-init write the SSH keys for the containers to `/var/cache/rfhs-rfctf/key/authorized_keys`: the player's, then those of the accounts under "SSH keys to import".
 3. The VM boots and runs rfctf-container's startup scripts in order of their numbers:
    - `00_aws_set_dns` waits until cloud-init is done, then points the VM's name at its address in Route 53.
    - `00_docker_check` and `00_radio_init` prepare Docker and the virtual radios.
    - `01_openwrt` and `02_rfctf-client` start the radio game, `03` to `06` the four contestant containers.
-   - `97_nginx_proxy` and `98_nginx_proxy_ssl` start the web proxy and get its certificate.
+   - `97_nginx_proxy` and `98_nginx_proxy_ssl` start the web proxy, get its certificate and put the password in front of the desktops. A VM without a password serves no desktops.
    - `99_notify-scoreboard` puts a message in the reply queue.
 4. The poller reads that message, saves the VM's address and marks it `ready`. The player's page now shows the address and the key.
 
@@ -48,6 +48,7 @@ The scoreboard, the Lambda with its script, and `99_notify-scoreboard.start` hav
   "hostname": "alpha-bravo",
   "action": "create-host",
   "sshpubkey": "ssh-ed25519 AAAA... player@alpha-bravo",
+  "desktop-password": "three-random-words",
   "ssh-import-ids": ["gh:someone", "lp:someone-else"],
   "image-id": "ami-0123456789abcdef0",
   "instance-type": "t3.large",
@@ -66,6 +67,7 @@ The scoreboard, the Lambda with its script, and `99_notify-scoreboard.start` hav
 | `action` | all | `create-host`, `reboot-host` or `destroy-host` |
 | `scoreboard-uid` | all | The player's user ID, as a string. Only a tag on the instance. |
 | `sshpubkey` | `create-host` | The public half of the key the player downloads |
+| `desktop-password` | `create-host` | For the graphical desktops, with the user name `player`. The Lambda leaves it in `/etc/rfctf-contestant`. |
 | `self-destruct-at` | `create-host` | When the VM has to delete itself, in Unix time, or `null` for never. The Lambda creates nothing if that time has passed. |
 | the other six | `create-host` | The [settings](#settings) at that moment. The Lambda has none of its own: if one is missing or malformed, it fails before creating anything. |
 
@@ -75,7 +77,7 @@ The scoreboard, the Lambda with its script, and `99_notify-scoreboard.start` hav
 7d1c1b52-5f0c-4b8e-9a5b-3f3f5f1f0a01,alpha-bravo.contestant.example.com,working,192.0.2.10,us-east-1a,i-0123456789abcdef0
 ```
 
-Transaction ID, full name, what happened, public address, availability zone, instance ID. The scoreboard uses the first three. What happened is one of:
+Transaction ID, full name, what happened, public address, availability zone, instance ID. The scoreboard uses the first three, and refuses a full name other than the one it gave the VM. What happened is one of:
 
 - `working`: the VM has booted. Sent by `99_notify-scoreboard.start`.
 - `self-destruct`: the VM is about to delete itself, and the scoreboard forgets it. Sent by the script from the Lambda.
@@ -93,6 +95,7 @@ All on Admin Panel → VMs: the AMI, VM size, domain, Route 53 zone, SSH keys to
 - Without both queues the feature is off, and players don't see it. If anything else but the SSH keys is missing, no VM can be started, and the page says what's missing. Restart and destroy still work.
 - The queues can't be changed while there are VMs, because those report to the old one.
 - **Only one scoreboard may read a reply queue.** Two of them take each other's messages, and VMs stay `provisioning` forever. A test scoreboard needs queues, and a Lambda, of its own.
+- An AMI made before the desktops had a password ignores it, and **leaves them open to everybody**. Make a new one from a current rfctf-container.
 - Everyone whose SSH keys are imported gets root on new VMs and in the containers on them. If there are none, only the player can log in, and only to the containers. Keys are fetched once, when a VM is created.
 - The settings are in the database, so an image upgrade keeps them, and importing a CTFd export replaces them with what the export has.
 - **A backup or export takes the queues along.** Before a test scoreboard that can reach AWS gets a copy of the real data, know that it will read the real reply queue, and that its buttons act on real VMs.
@@ -127,7 +130,7 @@ Work from the scoreboard outwards:
 | The Lambda's role | to read the request queue; `ec2:RunInstances`, `ec2:CreateTags`, `ec2:DescribeInstances`, `ec2:RebootInstances`, `ec2:StartInstances`, `ec2:TerminateInstances`; `iam:PassRole` for the VMs' role |
 | The VMs' role | `ec2:DescribeTags`; `route53:ChangeResourceRecordSets` on the hosted zone; `sqs:SendMessage` on the reply queue; `ec2:TerminateInstances` on itself only |
 
-The last one needs a condition. Without it, whoever gets hold of one VM's AWS credentials could delete them all:
+Terminating needs a condition. Without it, whoever gets hold of one VM's AWS credentials could delete them all:
 
 ```json
 {
@@ -138,7 +141,26 @@ The last one needs a condition. Without it, whoever gets hold of one VM's AWS cr
 }
 ```
 
-Check it from a VM. Neither command deletes anything. The first has to end in `DryRunOperation`, the second, with another VM's instance ID, in `UnauthorizedOperation`:
+DNS can be limited to the VMs' own domain, so that nobody can redirect other names in the zone. The name in the condition is lower case:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": "route53:ChangeResourceRecordSets",
+  "Resource": "arn:aws:route53:::hostedzone/<zone>",
+  "Condition": {
+    "ForAllValues:StringLike": {"route53:ChangeResourceRecordSetsNormalizedRecordNames": ["*.contestant.example.com"]},
+    "ForAllValues:StringEquals": {
+      "route53:ChangeResourceRecordSetsRecordTypes": ["A"],
+      "route53:ChangeResourceRecordSetsActions": ["UPSERT"]
+    }
+  }
+}
+```
+
+Whether contestants can get at this role at all is up to the Lambda: see [security.md](security.md#aws).
+
+Check the first of the two from a VM. Neither command deletes anything. The first has to end in `DryRunOperation`, the second, with another VM's instance ID, in `UnauthorizedOperation`:
 
 ```sh
 aws --region <region> ec2 terminate-instances --dry-run --instance-ids <this VM>

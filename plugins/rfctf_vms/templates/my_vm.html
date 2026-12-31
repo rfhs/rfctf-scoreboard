@@ -24,6 +24,9 @@
         <p id="vm-status">Your VM <strong>{{ vm.fqdn }}</strong> is ready.</p>
         <p>
           <a href="https://{{ vm.fqdn }}" target="_blank" rel="noopener noreferrer">Open the <em>beta</em> graphical environments</a>
+          {% if vm.desktop_password %}
+            <br>User name <code>player</code>, password <code id="vm-password">{{ vm.desktop_password }}</code>
+          {% endif %}
         </p>
         <p>
           <a id="vm-key" href="{{ url_for('rfctf_vms.my_vm_key') }}">Download your private key</a>, then run

@@ -19,6 +19,8 @@ class VirtualMachine(db.Model):
     state = db.Column(db.String(16), nullable=False, default=PROVISIONING)
     private_key = db.Column(db.Text, nullable=False)
     public_key = db.Column(db.Text, nullable=False)
+    # For the graphical desktops, with the user name "player"
+    desktop_password = db.Column(db.String(64))
     requested_at = db.Column(
         db.DateTime, nullable=False, default=datetime.datetime.utcnow
     )
