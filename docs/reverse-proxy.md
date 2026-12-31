@@ -4,9 +4,19 @@ The scoreboard speaks plain HTTP on `127.0.0.1:8000`. For nginx:
 
 ```nginx
 server {
+    listen 80;
+    server_name scoreboard.rfhackers.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
     listen 443 ssl;
     server_name scoreboard.rfhackers.com;
     # ssl_certificate and ssl_certificate_key
+
+    add_header Strict-Transport-Security "max-age=63072000" always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header X-Content-Type-Options nosniff always;
 
     client_max_body_size 512M;   # imports and challenge files
 
@@ -31,6 +41,8 @@ server {
     }
 }
 ```
+
+Don't let nginx or a CDN cache anything but `/themes/`, as the other pages depend on who is logged in.
 
 `REVERSE_PROXY=true` in `scoreboard.env` makes CTFd believe these headers, for exactly one proxy. With more in front, such as a CDN, give the number of proxies for each header, as in `REVERSE_PROXY=2,2,1,1,0`: for, proto, host, port, prefix. Without it, CTFd builds links, such as the ones in emails, with the wrong scheme.
 

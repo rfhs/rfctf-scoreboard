@@ -39,12 +39,16 @@ It listens on `127.0.0.1:8000` and keeps its data in `/srv/rfctf-scoreboard`; th
 | | Player, during the game | Player, before or after | Admin, any time |
 |---|---|---|---|
 | Start, restart | their own | no | anyone's |
-| See the address, download the key | their own | no | anyone's |
+| See the address and the desktops' password, download the key | their own | no | anyone's |
 | Destroy | their own | their own | anyone's, or all |
 
-Players need a verified email address. A VM deletes itself 24 hours after the game's end, as that was set when the VM was created. One that an admin starts between events runs until it is destroyed.
+Players need a verified email address. A VM deletes itself 24 hours after the end that the game had when the VM was created. One that an admin starts between events runs until it is destroyed.
 
 Set it up on Admin Panel → VMs; only the AWS region and keys are in `scoreboard.env`. It is off until both queues are set. [docs/contestant-vms.md](docs/contestant-vms.md) explains the settings, how the scoreboard, AWS and [rfctf-container](https://github.com/rfhs/rfctf-container) work together, and what to check when a VM never becomes ready.
+
+## Security
+
+Attacking the scoreboard is part of our game. [docs/security.md](docs/security.md) says what keeps players apart, what to check in AWS before a game, and what is left open on purpose.
 
 ## Build and test it
 
